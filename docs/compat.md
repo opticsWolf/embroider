@@ -15,6 +15,11 @@ okfgraph's suite asserts live vectors against them.
 | 0.13.x | 0.8.1+ | 0.15.x | 1.31.1 | py3.11–3.13 × linux / win / macOS-arm64 |
 | 0.14.x | 0.9.x+ | 0.15.x | 1.31.1 | py3.11–3.13 × linux / win / macOS-arm64 |
 | 0.15.x | 0.9.x+ | 0.15.1+ | 1.31.1 | py3.11–3.13 × linux / win / macOS-arm64 |
+| 0.17.x | 0.9.x+ | 0.16.x | 1.31.1 | py3.11–3.13 × linux / win / macOS-arm64 |
+
+0.16 changes no vector or model: it adds the `registry` feature (the
+model and task registry without ONNX Runtime), which okfgraph 0.17's
+`meta` layer uses.
 
 bobine 0.8.1 is the first release whose `[cpu]` / `[gpu]` extras pin ORT
 1.31.1; older bobine extras pin 1.29.0 and can't share an environment

@@ -6,9 +6,13 @@
 //! `ort_defaults()` leaves ONNX at its own defaults (what bobine's vision
 //! sessions use today — adopted with zero behavior change).
 
-use crate::error::{oe, Result};
+use crate::error::Result;
+#[cfg(feature = "runtime")]
+use crate::error::oe;
+#[cfg(feature = "runtime")]
 use crate::probe::cuda_available;
 use anyhow::anyhow;
+#[cfg(feature = "runtime")]
 use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 
 /// Inference device request. Accelerators are opportunistic:
@@ -36,6 +40,7 @@ impl DeviceReq {
 /// (`SetSessionExecutionMode(ORT_PARALLEL)`) instead of the default
 /// sequential one — per-model, not global: only the workload whose
 /// graph needs it pays the scheduling change.
+#[cfg(feature = "runtime")]
 #[derive(Clone, Copy, Debug)]
 pub struct SessionPolicy {
     pub opt_level: Option<GraphOptimizationLevel>,
@@ -44,6 +49,7 @@ pub struct SessionPolicy {
     pub parallel: bool,
 }
 
+#[cfg(feature = "runtime")]
 impl SessionPolicy {
     /// Measured policy for rerank (pair-scoring) sessions. Starts from the
     /// text-embedding tuning (Level3, intra = physical-cores/2, inter = 1);
@@ -204,6 +210,7 @@ impl Precision {
 
 /// Resolve the internal provider list for a device request. Accelerators
 /// stay opportunistic: requested-but-missing warns once and degrades to CPU.
+#[cfg(feature = "runtime")]
 pub(crate) fn resolve_provider_names(device: DeviceReq) -> (Vec<String>, bool) {
     // Prepare the loader BEFORE any ort call: `cuda_available()` is this
     // process's first ORT touch, so the dylib choice and the CUDA EP's

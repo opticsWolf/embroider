@@ -3,6 +3,29 @@
 All notable changes to `embroider` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## [0.16.0] — 2026-11-29
+
+The registry without the runtime, so a GUI can list models offline.
+
+### Added
+
+- **A `registry` feature.** `embroider = { default-features = false,
+  features = ["registry"] }` gives the model and task registry
+  (`builtin_models`, `lookup_model`, `ModelSpec`, `TaskSpec`, the
+  `*_MODEL` constants, `resolve_*`, `artifact_for*`, the registry overlay
+  and file round trip), `Precision` and `DeviceReq`, with no ONNX Runtime,
+  tokenizers, hf-hub or ndarray in the tree.
+- **A `runtime` feature, on by default**, with everything else: sessions,
+  `SessionPolicy`, providers, the CUDA probe, diagnostics, HF downloads and
+  cache lookups (`cache_info`, `cache_info_files`, `fetch_*`), and every
+  model runner. `extension-module` implies it.
+
+### Changed
+
+- `ort`, `tokenizers`, `hf-hub` and `ndarray` are optional dependencies
+  behind `runtime`. Default builds, and the Python wheel, are unchanged.
+  The end-to-end tests declare `required-features = ["runtime"]`.
+
 ## [0.15.1] — 2026-11-16
 
 The EmbeddingGemma 2 int8 release, with the fused vision identity and the

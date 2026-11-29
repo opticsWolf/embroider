@@ -1265,6 +1265,7 @@ pub fn parse_owner_name(model_id: &str) -> Result<(String, String)> {
 }
 
 /// Build an HF client with an optional cache-directory override.
+#[cfg(feature = "runtime")]
 pub(crate) fn hf_client(cache_dir: Option<PathBuf>) -> Result<hf_hub::HFClientSync> {
     if let Some(dir) = cache_dir {
         Ok(hf_hub::HFClientBuilder::new()
@@ -1326,6 +1327,7 @@ pub struct CacheReport {
 /// `model_id` echoes `repo`, and `precision` is `None` (no tier here).
 /// Any failure reads as "absent": this report is diagnostic, and
 /// `open()` re-fails loudly where it matters.
+#[cfg(feature = "runtime")]
 pub fn cache_info_files(
     repo: &str,
     files: &[(&str, bool)],
@@ -1411,6 +1413,7 @@ pub fn cache_info_files(
 /// guessed tier would report the wrong repo (fp32 official vs fp16
 /// mirror). Bad legacy ids fail in `parse_owner_name` before any I/O;
 /// registered ids skip that check (the vision id is deliberately short).
+#[cfg(feature = "runtime")]
 pub fn cache_info(
     model_id: &str,
     revision: Option<&str>,
@@ -1470,6 +1473,7 @@ pub fn cache_info(
 /// Fetch one named file from any repo — the general acquisition path
 /// (`tokenizer.json` and `rl_agent_config.json` ride it; the graph
 /// itself rides the artifact downloader in each `open`).
+#[cfg(feature = "runtime")]
 pub fn fetch_repo_file(
     repo_id: &str,
     filename: &str,
@@ -1488,6 +1492,7 @@ pub fn fetch_repo_file(
 
 /// Fetch only `tokenizer.json` — the cheap acquisition path that lets token
 /// counting work without opening the ONNX session.
+#[cfg(feature = "runtime")]
 pub fn fetch_tokenizer_file(
     model_id: &str,
     revision: Option<&str>,
@@ -1752,6 +1757,7 @@ mod tests {
         assert_eq!(model_artifact_precision("someone/custom", Precision::Fp16), Precision::Fp16);
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_resolves_task_ids_offline() {
         let empty = std::env::temp_dir().join("embroider-cache-info-task-empty");
@@ -1768,6 +1774,7 @@ mod tests {
 
     // ---- cache_info: offline artifact resolution -----------------------------
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_resolves_registered_artifacts_offline() {
         // Point every lookup at an empty temp cache: resolution alone is
@@ -1798,6 +1805,7 @@ mod tests {
         assert!(rep.files.contains_key("tokenizer.json"));
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_rejects_auto_and_bad_ids_before_io() {
         let err = cache_info(
@@ -1817,6 +1825,7 @@ mod tests {
         assert!(err.contains("model_id must be 'owner/name'"), "{err}");
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_fake_cache_hit_partial_and_full_miss() {
         // No network is possible (local_files_only lookups); the unroutable
@@ -1889,6 +1898,7 @@ mod tests {
     // ---- cache_info_files: the generic (repo, files) surface -------------
 
     /// Seed a fake hub-cache repo: refs/main + snapshots/<sha>/<files>.
+    #[cfg(feature = "runtime")]
     fn seed_fake_repo(root: &std::path::Path, folder: &str, blobs: &[(&str, &[u8])]) -> PathBuf {
         let sha = "abcdef0123456789abcdef0123456789abcdef01";
         let repo_dir = root.join(folder);
@@ -1903,6 +1913,7 @@ mod tests {
         snap
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_files_hit_partial_and_full_miss() {
         const ENDPOINT: &str = "HF_ENDPOINT";
@@ -1973,6 +1984,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_files_pinned_revision() {
         let root =
@@ -1987,6 +1999,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_files_rejects_empty_and_bad_repo_before_io() {
         let err = cache_info_files("org/converter", &[], None, None)
@@ -2000,6 +2013,7 @@ mod tests {
         assert!(err.contains("model_id must be 'owner/name'"), "{err}");
     }
 
+    #[cfg(feature = "runtime")]
     #[test]
     fn cache_info_delegates_to_the_generic_core() {
         // Structural pin: the registry surface must stay exactly the

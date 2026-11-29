@@ -23,23 +23,44 @@
 //! - [`vision`] — `JinaV5Vision` (the dynamic-grid image contract)
 //! - [`gemma`] — `GemmaVision` (EmbeddingGemma 2 vision slot: tower + text-tower fusion)
 
+//!
+//! ## Features
+//!
+//! - `registry` — [`acquire`]'s model and task registry, [`policy`]'s
+//!   `Precision` / `DeviceReq`, and [`error`]. No ONNX Runtime, tokenizers,
+//!   hf-hub or ndarray.
+//! - `runtime` (default) — everything else: sessions, downloads, cache
+//!   lookups and the model runners.
+
 pub mod acquire;
+#[cfg(feature = "runtime")]
 pub mod decide;
+#[cfg(feature = "runtime")]
 pub mod decider2b;
+#[cfg(feature = "runtime")]
 pub mod laya;
+#[cfg(feature = "runtime")]
 pub mod diag;
 pub mod error;
+#[cfg(feature = "runtime")]
 pub mod gemma;
+#[cfg(feature = "runtime")]
 pub mod jina;
 pub mod policy;
+#[cfg(feature = "runtime")]
 pub mod rerank;
+#[cfg(feature = "runtime")]
 pub mod vision;
+#[cfg(feature = "runtime")]
 pub mod probe;
+#[cfg(feature = "runtime")]
 pub mod providers;
 
+#[cfg(feature = "runtime")]
+pub use acquire::{cache_info, cache_info_files, fetch_repo_file, fetch_tokenizer_file};
 pub use acquire::{
-    artifact_for, artifact_for_task, builtin_models, builtin_tasks, cache_info, cache_info_files,
-    export_registry, fetch_repo_file, fetch_tokenizer_file, load_registry_file, lookup_model,
+    artifact_for, artifact_for_task, builtin_models, builtin_tasks,
+    export_registry, load_registry_file, lookup_model,
     lookup_task, parse_owner_name, register_model, register_task, registered_models,
     registered_tasks, repo_for_precision, resolve_model, resolve_task, unregister_model,
     unregister_task, validate_model, validate_task, warn_if_unmeasured_model,
@@ -54,31 +75,44 @@ pub use acquire::{
     EMBEDGEMMA2_VISION, EMBEDGEMMA2_VISION_MODEL,
 };
 pub use acquire::{DECIDER2B_MODEL};
+pub use acquire::{VISION_NANO, VISION_NANO_MODEL, VISION_NANO_REPO};
+pub use policy::{DeviceReq, Precision};
+
+#[cfg(feature = "runtime")]
+pub use policy::SessionPolicy;
+#[cfg(feature = "runtime")]
+pub use probe::cuda_available;
+#[cfg(feature = "runtime")]
+pub use providers::{
+    apply_providers, apply_providers_with_arena, map_provider, ProviderMapping,
+};
+#[cfg(feature = "runtime")]
 pub use diag::{configure_runtime, report, runtime_report, runtime_report_for, save_runtime_report, OrtReport};
+#[cfg(feature = "runtime")]
 pub use jina::{JinaV5, TokenizerHandle, MAX_LENGTH, MODEL_MAX_TOKENS, NATIVE_DIM};
+#[cfg(feature = "runtime")]
 pub use rerank::{
     Reranker, RERANK_ABSOLUTE_MAX, RERANK_DEFAULT_MAX,
 };
+#[cfg(feature = "runtime")]
 pub use decide::{
     Decider, Decision, Question, DECIDE_ABSOLUTE_MAX, DECIDE_DEFAULT_MAX,
 };
+#[cfg(feature = "runtime")]
 pub use decider2b::{
     Decider2B, Decider2BDecision, Decider2BOption, Decider2BQuestion,
 };
+#[cfg(feature = "runtime")]
 pub use laya::{LayaDecider, LayaDecision, LayaLongDecision, LayaOption, LayaQuestion, LayaTemperatures, BinningMap};
+#[cfg(feature = "runtime")]
 pub use vision::{
     vision_target_size, JinaV5Vision, VISION_MAX_PIXELS, VISION_MIN_PIXELS,
 };
+#[cfg(feature = "runtime")]
 pub use gemma::{
     gemma_vision_target_size, gemma_default_target_size, GemmaVision,
     GEMMA_PATCH, GEMMA_POOL, GEMMA_SIDE_MULT, GEMMA_SOFT_BUDGET, GEMMA_MAX_PATCHES,
     GEMMA_VISION_NATIVE_DIM,
-};
-pub use acquire::{VISION_NANO, VISION_NANO_MODEL, VISION_NANO_REPO};
-pub use policy::{DeviceReq, Precision, SessionPolicy};
-pub use probe::cuda_available;
-pub use providers::{
-    apply_providers, apply_providers_with_arena, map_provider, ProviderMapping,
 };
 
 // ---------------------------------------------------------------------------

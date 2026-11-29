@@ -1,6 +1,6 @@
 [package]
 name = "embroider"
-version = "0.15.1"
+version = "0.16.0"
 edition = "2021"
 authors = ["opticsWolf <opticswolf@protonmail.com>"]
 description = "Text embroidery: Jina v5 text embeddings via ONNX Runtime (Rust core, optional PyO3 bindings) — shared by bobine and okfgraph"
@@ -16,25 +16,59 @@ name = "embroider"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+default = ["runtime"]
+# The model and task registry alone: model ids, artifacts, dimension
+# ladders, precisions, task specs, `Precision` / `DeviceReq`, and the
+# registry overlay (register / load / export). No ONNX Runtime, tokenizers,
+# hf-hub or ndarray, so a GUI can list models offline without linking ORT:
+# `embroider = { default-features = false, features = ["registry"] }`.
+registry = []
+# Inference and acquisition: sessions, tokenizers, HF downloads and cache
+# lookups, every model runner. On by default.
+runtime = ["registry", "dep:ort", "dep:tokenizers", "dep:hf-hub", "dep:ndarray"]
 # Opt-in PyO3 bindings (`python/embroider` wheels; maturin builds with this
 # feature). The pure-Rust crate on crates.io builds without it — no Python
 # linking, no pyo3 in downstream dependency trees (bobine pattern).
-extension-module = ["dep:pyo3", "pyo3/extension-module"]
+extension-module = ["runtime", "dep:pyo3", "pyo3/extension-module"]
 
 [dependencies]
 # ONNX Runtime (same pin as bobine: dynamic load, accelerator probe + CPU
 # fallback). Provider features only gate EP registration code under
 # `load-dynamic` — no additional runtime is linked. `ndarray` aligns tensor
 # types (0.17).
-ort = { version = "2.0.0-rc.13", features = ["load-dynamic", "cuda", "rocm", "directml", "openvino", "coreml", "tensorrt", "half", "ndarray"] }
-tokenizers = "0.21"
-hf-hub = { version = "1.0", features = ["blocking", "rustls-tls"] }
-ndarray = "0.17"
+ort = { version = "2.0.0-rc.13", optional = true, features = ["load-dynamic", "cuda", "rocm", "directml", "openvino", "coreml", "tensorrt", "half", "ndarray"] }
+tokenizers = { version = "0.21", optional = true }
+hf-hub = { version = "1.0", optional = true, features = ["blocking", "rustls-tls"] }
+ndarray = { version = "0.17", optional = true }
 pyo3 = { version = "0.29", optional = true }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The end-to-end tests run models, so they need the runtime.
+[[test]]
+name = "decide_e2e"
+required-features = ["runtime"]
+
+[[test]]
+name = "decider2b_e2e"
+required-features = ["runtime"]
+
+[[test]]
+name = "gemma_vision_e2e"
+required-features = ["runtime"]
+
+[[test]]
+name = "laya_e2e"
+required-features = ["runtime"]
+
+[[test]]
+name = "rerank_e2e"
+required-features = ["runtime"]
+
+[[test]]
+name = "vision_e2e"
+required-features = ["runtime"]
 
 [dev-dependencies]
 base64 = "0.22"

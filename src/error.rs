@@ -9,6 +9,7 @@
 pub type Result<T> = anyhow::Result<T>;
 
 /// Stringify any Display-able error into an anyhow error.
+#[cfg(feature = "runtime")]
 pub(crate) fn oe<T, E: std::fmt::Display>(r: std::result::Result<T, E>) -> Result<T> {
     r.map_err(|e| anyhow::anyhow!("{e}"))
 }
