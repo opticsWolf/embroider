@@ -3,6 +3,18 @@
 All notable changes to `embroider` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## [0.16.1] — 2026-11-30
+
+### Fixed
+
+- **`ort` is pinned exactly (`=2.0.0-rc.13`).** 0.16.0 asked for
+  `2.0.0-rc.13`, which cargo reads as `^2.0.0-rc.13`, so a fresh resolve
+  in a downstream workspace took `2.0.0-rc.15` and the crate stopped
+  compiling: rc.15 makes `Session::builder` take an `&Environment` and
+  turns `ExecutionProvider::is_available` into an associated function.
+  The ONNX Runtime you load is unchanged (API 27, 1.27 or newer; 1.31.1
+  recommended). No code changes.
+
 ## [0.16.0] — 2026-11-29
 
 The registry without the runtime, so a GUI can list models offline.

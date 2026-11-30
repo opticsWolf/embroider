@@ -1,6 +1,6 @@
 [package]
 name = "embroider"
-version = "0.16.0"
+version = "0.16.1"
 edition = "2021"
 authors = ["opticsWolf <opticswolf@protonmail.com>"]
 description = "Text embroidery: Jina v5 text embeddings via ONNX Runtime (Rust core, optional PyO3 bindings) — shared by bobine and okfgraph"
@@ -35,8 +35,11 @@ extension-module = ["runtime", "dep:pyo3", "pyo3/extension-module"]
 # ONNX Runtime (same pin as bobine: dynamic load, accelerator probe + CPU
 # fallback). Provider features only gate EP registration code under
 # `load-dynamic` — no additional runtime is linked. `ndarray` aligns tensor
-# types (0.17).
-ort = { version = "2.0.0-rc.13", optional = true, features = ["load-dynamic", "cuda", "rocm", "directml", "openvino", "coreml", "tensorrt", "half", "ndarray"] }
+# types (0.17). Pinned exactly: `ort` pre-releases break their API
+# (rc.15 makes `Session::builder` take an `&Environment` and turns
+# `ExecutionProvider::is_available` into an associated function), and a
+# caret on `2.0.0-rc.13` lets cargo pick them.
+ort = { version = "=2.0.0-rc.13", optional = true, features = ["load-dynamic", "cuda", "rocm", "directml", "openvino", "coreml", "tensorrt", "half", "ndarray"] }
 tokenizers = { version = "0.21", optional = true }
 hf-hub = { version = "1.0", optional = true, features = ["blocking", "rustls-tls"] }
 ndarray = { version = "0.17", optional = true }
