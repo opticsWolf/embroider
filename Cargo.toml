@@ -26,6 +26,11 @@ registry = []
 # Inference and acquisition: sessions, tokenizers, HF downloads and cache
 # lookups, every model runner. On by default.
 runtime = ["registry", "dep:ort", "dep:tokenizers", "dep:hf-hub", "dep:ndarray"]
+# Supertonic 3 text-to-speech (a runner, not a registry entry): four ONNX
+# graphs, a unicode indexer and voice-style JSON. Optional — pulling it in
+# costs `regex`, `unicode-normalization` and a seeded RNG (`rand` +
+# `rand_distr`), so embeddings/rerank builds stay lean.
+tts = ["runtime", "dep:unicode-normalization", "dep:regex", "dep:rand", "dep:rand_distr"]
 # Opt-in PyO3 bindings (`python/embroider` wheels; maturin builds with this
 # feature). The pure-Rust crate on crates.io builds without it — no Python
 # linking, no pyo3 in downstream dependency trees (bobine pattern).
@@ -47,6 +52,12 @@ pyo3 = { version = "0.29", optional = true }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# `tts`: text prep (NFKD + symbol normalisation) and seeded latent sampling.
+unicode-normalization = { version = "0.1", optional = true }
+regex = { version = "1", optional = true }
+rand = { version = "0.9", optional = true }
+rand_distr = { version = "0.5", optional = true }
 
 # The end-to-end tests run models, so they need the runtime.
 [[test]]
@@ -73,6 +84,18 @@ required-features = ["runtime"]
 name = "vision_e2e"
 required-features = ["runtime"]
 
+# The Supertonic 3 runner is behind `tts`; its e2e test downloads ~400 MB
+# of weights once and is gated on EMBROIDER_E2E=1 (plus `--ignored`).
+[[test]]
+name = "supertonic_e2e"
+required-features = ["tts"]
+
+[[example]]
+name = "supertonic"
+required-features = ["tts"]
+
 [dev-dependencies]
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# WAV writing lives in the example only: embroider never writes audio files.
+hound = "3"

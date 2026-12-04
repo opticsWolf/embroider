@@ -96,6 +96,29 @@ impl SessionPolicy {
         Self::text_embed()
     }
 
+    /// Policy for the Supertonic 3 text-to-speech graphs (duration
+    /// predictor, text encoder, vector estimator, vocoder).
+    ///
+    /// Full intra-op parallelism, `inter = 1`, sequential executor. The
+    /// workload is the opposite of embedding batches: single-sample runs
+    /// of large conv/resnet graphs, where latency is the whole metric —
+    /// and the vector estimator is re-entered eight times on one shape,
+    /// so the per-run scheduling change of the parallel executor (the
+    /// ORT #4829 workaround `decider2b()` needs) buys nothing and costs
+    /// a re-planned graph per step. First-cut numbers, not a benchmark
+    /// table: retune here, not in the callers, if RTF ever matters more.
+    pub fn tts() -> Self {
+        let threads = std::thread::available_parallelism()
+            .map(|p| p.get())
+            .unwrap_or(1);
+        Self {
+            opt_level: Some(ort::session::builder::GraphOptimizationLevel::Level3),
+            intra_threads: Some(threads),
+            inter_threads: Some(1),
+            parallel: false,
+        }
+    }
+
     /// Measured policy for text-embedding sessions: Level3, intra =
     /// physical-cores/2, inter = 1 (fastest of the tested configs; do not
     /// mix tuning levels inside one vector index — see the README table).

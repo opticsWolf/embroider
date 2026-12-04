@@ -22,6 +22,9 @@
 //! - [`jina`] — `JinaV5` + `TokenizerHandle` (the frozen contract)
 //! - [`vision`] — `JinaV5Vision` (the dynamic-grid image contract)
 //! - [`gemma`] — `GemmaVision` (EmbeddingGemma 2 vision slot: tower + text-tower fusion)
+//! - [`rerank`] — `Reranker` (cross-encoder scoring)
+//! - [`decide`]/[`laya`]/[`decider2b`] — the typed-decision contracts
+//! - [`tts`] — `Supertonic` (Supertonic 3 speech synthesis, `tts` feature)
 
 //!
 //! ## Features
@@ -31,6 +34,8 @@
 //!   hf-hub or ndarray.
 //! - `runtime` (default) — everything else: sessions, downloads, cache
 //!   lookups and the model runners.
+//! - `tts` — [`tts::Supertonic`], the Supertonic 3 speech runner (implies
+//!   `runtime`; weights are OpenRAIL-M, see the module docs).
 
 pub mod acquire;
 #[cfg(feature = "runtime")]
@@ -49,6 +54,8 @@ pub mod jina;
 pub mod policy;
 #[cfg(feature = "runtime")]
 pub mod rerank;
+#[cfg(feature = "tts")]
+pub mod tts;
 #[cfg(feature = "runtime")]
 pub mod vision;
 #[cfg(feature = "runtime")]
@@ -93,6 +100,12 @@ pub use jina::{JinaV5, TokenizerHandle, MAX_LENGTH, MODEL_MAX_TOKENS, NATIVE_DIM
 #[cfg(feature = "runtime")]
 pub use rerank::{
     Reranker, RERANK_ABSOLUTE_MAX, RERANK_DEFAULT_MAX,
+};
+#[cfg(feature = "tts")]
+pub use tts::{
+    chunk_text, preprocess_text, Audio, Supertonic, SynthOptions, VoiceStyle,
+    SUPERTONIC3_ARCHIVE_MODEL, SUPERTONIC3_ARCHIVE_REVISION, SUPERTONIC3_LANGS,
+    SUPERTONIC3_MAX_CHARS, SUPERTONIC3_MODEL, SUPERTONIC3_REVISION, SUPERTONIC3_VOICES,
 };
 #[cfg(feature = "runtime")]
 pub use decide::{
