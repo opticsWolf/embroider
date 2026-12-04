@@ -10,7 +10,7 @@ the design decisions and measurements behind it.
 |---|---|
 | `providers` | provider-name matrix (`cuda`/`rocm`/`directml`/`openvino`/`coreml` + implicit `cpu`) + clone-and-fallback application (`apply_providers` = arena on; `apply_providers_with_arena` carries the flag) |
 | `probe` | corrected CUDA availability check (`OnceLock`-cached) |
-| `policy` | `DeviceReq` (`auto`/`cpu`/`cuda`) + `Precision` (`auto`/`fp32`/`fp16`/`int8`/`q8`) + explicit `SessionPolicy` (`text_embed()`, `rerank_pair()`, `decide_pair()`, `laya()`, `decider2b()`, `ort_defaults()`) |
+| `policy` | `DeviceReq` (`auto`/`cpu`/`cuda`) + `Precision` (`auto`/`fp32`/`fp16`/`int8`/`q8`) + explicit `SessionPolicy` (`text_embed()`, `rerank_pair()`, `decide_pair()`, `laya()`, `decider2b()`, `tts()`, `ort_defaults()`) |
 | `acquire` | validated `owner/name` parsing, HF client, tokenizer-only fetch, FP16-mirror selection for the default id, offline cache inspection (`cache_info`, generic `cache_info_files`), embedding registry (`ModelSpec`) + task registry (`TaskSpec`: rerank/decide), registration overlay |
 | `error` | anyhow-based error plumbing (`ort` errors stringified at boundaries) |
 | `diag` | runtime locator (`locate_runtime`, `ort_library_in_package`, since 0.15) and runtime inventory — `ORT_DYLIB_PATH` value, venv installs, CUDA DLLs, usability probe (`runtime_info`, `prepare_cuda_dirs`, `save_runtime_info`, `configure_runtime`) |
@@ -21,6 +21,7 @@ the design decisions and measurements behind it.
 | `decide` | `Decider` — typed decisions (`Choice`/`Score`, truncate-state-side-first, both label layouts) |
 | `laya` | `LayaDecider` — marker-layout contract, fitted temperatures, `predict_long`, binning overlay |
 | `decider2b` | `Decider2B` — slot-layout contract (Qwen3.5-2B decoder, parallel executor on CUDA) |
+| `tts` | `Supertonic` — Supertonic 3 speech synthesis (four graphs, `tts` feature, OpenRAIL-M weights) |
 
 The default (pure-Rust) build is Python-free — no `pyo3` in downstream
 trees; the `extension-module` Cargo feature gates the PyO3 bindings and

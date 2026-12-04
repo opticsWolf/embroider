@@ -3,6 +3,52 @@
 All notable changes to `embroider` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## [0.17.0] — 2026-12-04
+
+Supertonic 3 text-to-speech, behind a new `tts` feature. No existing
+contract moves: embeddings, rerank, decisions and the Python layer are
+untouched, and `0.16.1` consumers see no change until they opt in.
+
+### Added
+
+- **`embroider::tts::Supertonic` — speech synthesis.** Four ONNX graphs
+  (duration predictor, text encoder, flow-matching vector estimator,
+  vocoder) over raw text: 32 language codes (German and English among
+  them), ten preset voices (`SUPERTONIC3_VOICES`), CPU by default through
+  the usual `DeviceReq`/provider fallback. `synthesize` returns one
+  [`Audio`] clip; `synthesize_streaming` hands each chunk to a callback
+  and stops when it returns `false`, with the same samples as `synthesize`
+  when concatenated. `voice()` fetches and caches preset styles,
+  `open_dir()` opens an offline copy, and `open()` downloads the pinned
+  snapshot (`Supertone/supertonic-3` @ `3cadd1ee`) once.
+- **`preprocess_text` and `chunk_text`** — the model's text contract as
+  public, pure functions: NFKD normalisation, emoji and symbol stripping,
+  the `<lang>…</lang>` wrapper, and character-counted chunking
+  (paragraphs → sentences → commas → words, abbreviation-aware). Chunk
+  limits count characters, so German umlauts are not halved.
+- **`SynthOptions`** — `steps` (8; valid 2..=16), `speed` (1.05; valid
+  0.7..=2.0), `silence_secs` (0.3 between chunks) and an optional `seed`
+  for reproducible noise; out-of-range values are refused, not clamped.
+- **`SessionPolicy::tts()`** — full intra-op parallelism, `inter = 1`,
+  sequential executor (the workload is repeated single-sample runs on
+  large conv graphs).
+- `tests/supertonic_e2e.rs` (EMBROIDER_E2E-gated, ignored by default) and
+  `examples/supertonic.rs`, which writes German and English WAVs
+  (`hound` dev-dependency; the library itself never writes audio).
+
+### Notes
+
+- The `tts` feature is **not** in `default`: it adds `regex`,
+  `unicode-normalization`, `rand` and `rand_distr` to the dependency tree.
+- **The weights are OpenRAIL-M**, unlike the MIT/Apache-2.0 of the crate:
+  no impersonation without consent, and generated audio must be disclosed
+  as machine-generated. The text prep, chunking and latent arithmetic are
+  ported from the MIT-licensed Supertonic reference port
+  (`supertone-oss-archive/supertonic`, `rust/src/helper.rs`), attributed
+  in `src/tts/mod.rs`.
+- `ort` stays pinned at `=2.0.0-rc.13`. The Python/PyO3 layer is
+  unchanged (no `tts` bindings yet).
+
 ## [0.16.1] — 2026-11-30
 
 ### Fixed

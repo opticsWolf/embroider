@@ -50,6 +50,7 @@ precision must match: the fusion text tower runs at the image precision.
 | Typed decisions (GLiClass) | `Decider` / `decide` | `knowledgator/gliclass-small-v1.0`, `knowledgator/gliclass-v4-edge` | fp32 (v4-edge also q8) |
 | Typed decisions (Laya markers) | `LayaDecider` / `laya` | `convaiinnovations/laya-{typed-decisions,english,multilingual}` | fp32 (CUDA fp16 variants) |
 | Typed decisions (decider-2B slots) | `Decider2B` / `decider2b` | `Mapika/decider-2b` | fp32, q8 |
+| Speech synthesis (Supertonic 3) | `Supertonic` / `tts` (`tts` feature) | `Supertone/supertonic-3` (pinned, not a registry entry) | fp32 |
 | Custom models under known kinds | `register_task` / `register_model`, `load_registry_file` | caller-supplied `owner/name` ids | caller-declared, flagged-unmeasured unless validated |
 
 Full artifact repos and per-entry licences live in
@@ -66,6 +67,42 @@ fp32, and caller-supplied non-fp32 tiers run flagged-unmeasured (the drift
 is the caller's gate). Unknown ids fall through to the legacy path (the id
 as an HF repo holding `onnx/model.onnx`); fully local weights skip
 acquisition via `open_files`.
+
+### Speech synthesis (Supertonic 3, `tts` feature)
+
+```rust
+// Cargo: embroider = { version = "0.17", features = ["tts"] }
+use embroider::{DeviceReq, SynthOptions, Supertonic};
+let tts = Supertonic::open(DeviceReq::Cpu, None)?;    // cached, revision-pinned
+let voice = tts.voice("M1")?;
+let audio = tts.synthesize("Guten Morgen.", "de", &voice, &SynthOptions::default())?;
+// audio.samples: mono f32 in [-1, 1] at audio.sample_rate (44 100)
+```
+
+`Supertonic` drives the four Supertonic 3 graphs (duration predictor, text
+encoder, flow-matching vector estimator, vocoder) over ONNX Runtime: raw text
+in, 31 languages including German and English, ten preset voices (`M1`..`M5`,
+`F1`..`F5`), CPU by default — no phonemizer, no `espeak-ng`, no GPL component.
+`synthesize_streaming` delivers each chunk to a callback as it is ready
+(return `false` to cancel), and the concatenation equals `synthesize`'s output,
+so a player can start on the first chunk.
+
+- Weights: [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3)
+  pinned at `3cadd1ee6394adea1bd021217a0e650ede09a323` (398 MB, downloaded
+  once into the HF cache); the archived mirror
+  `supertone-oss-archive/supertonic-3` @ `aafc6e32…` has the same layout.
+  `Supertonic::open_dir` takes an offline copy.
+- **Licence: the weights are OpenRAIL-M**, not the MIT/Apache-2.0 of the rest
+  of the crate: no impersonation without consent, and generated audio must be
+  disclosed as machine-generated. The Rust text preparation, chunking and
+  latent arithmetic are ported from the MIT-licensed reference port
+  ([`supertone-oss-archive/supertonic`](https://github.com/supertone-oss-archive/supertonic),
+  `rust/src/helper.rs`); the attribution also sits at the top of `src/tts/`.
+- embroider writes no audio files and plays nothing — samples go back to the
+  caller. `cargo run --features tts --example supertonic -- <out_dir> <voice>`
+  writes two WAVs (German + English) if you want to listen.
+- Bad input fails loudly: an unknown language lists the valid codes, and
+  out-of-range `steps`/`speed` are refused rather than clamped.
 
 ## Install
 
@@ -122,12 +159,24 @@ python -m embroider.serve --kind embed --model google/embeddinggemma-2 --dim 512
 ## Testing
 
 ```bash
-cargo test --locked                      # 111 pure unit tests, no net/dylib
+cargo test --locked                      # 115 pure unit tests, no net/dylib
+cargo test --locked --features tts       # 147: + text prep, chunking, voice styles
 ```
 
 Engine parity is fixture-pinned and env-gated (`tests/*_e2e.rs`, ignored —
 needs the ORT dylib, weight files, ideally CUDA; see the Testing section in
-[quickref](docs/quickref.md)). Python parity lives with okfgraph
+[quickref](docs/quickref.md)). The speech e2e has no goldens to diff
+(`tests/supertonic_e2e.rs`): it synthesizes a German and an English
+sentence and gates on 44.1 kHz, finite/non-silent samples and a plausible
+duration, printing RTF. It needs `EMBROIDER_E2E=1` and, unless
+`EMBROIDER_E2E_TTS_DIR` points at a local copy, a one-time ~398 MB download:
+
+```bash
+EMBROIDER_E2E=1 ORT_DYLIB_PATH=/path/to/onnxruntime.dll \
+  cargo test --features tts --test supertonic_e2e -- --ignored --nocapture
+```
+
+Python parity lives with okfgraph
 (`tests/test_parity.py`, slow; `test_rust_backend.py` / `test_rust_e2e.py`
 cover the wheel import, count-tokens contract, and real-model encodes):
 Rust output against a numpy/transformers replication at ≤ 1e-5. Regenerate goldens only on an intentional contract

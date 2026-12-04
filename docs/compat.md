@@ -191,6 +191,7 @@ embroider's code is MIT OR Apache-2.0. The weights its registry
 | `convaiinnovations/laya` fp32 | `opticsWolf/laya-english-fp32-onnx` (`laya-base-fp32.onnx` + sidecar) | Apache-2.0 (decide-laya, base English 512/192; near-chance zero-shot per Ollaya — faithful export, not classifier duty) |
 | `convaiinnovations/laya-multilingual` fp32 | `opticsWolf/laya-multilingual-fp32-onnx` (`laya-multi-fp32.onnx` + sidecar) | Apache-2.0 (decide-laya, multilingual mmBERT-base 1024/256; fastest CPU of the three) |
 | `Mapika/decider-2b` fp32 | `opticsWolf/decider-2b-fp32-onnx` (`model.onnx` + `model.safetensors` + `decision.json` + `calibration.json`) | Apache-2.0 (decide-2b, slot layout, 32k ctx; self-export of `7614a6c7`, torch Δ 1e-4; reference-row goldens at 5e-4 CPU+CUDA) |
+| Supertonic 3 (`tts` feature, not a registry entry) | `Supertone/supertonic-3` @ `3cadd1ee` (archive mirror `supertone-oss-archive/supertonic-3` @ `aafc6e32`) | OpenRAIL-M (speech synthesis: no impersonation without consent, generated audio must be disclosed as machine-generated; the Rust text prep and latent arithmetic are ported from the MIT-licensed reference port `supertone-oss-archive/supertonic`) |
 
 - **Jina weights are non-commercial; EmbeddingGemma 2 is Apache-2.0.** Any consumer (okfgraph,
   bobine's callers) that runs the Jina entries commercially needs a commercial licence
