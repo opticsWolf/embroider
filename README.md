@@ -50,7 +50,7 @@ precision must match: the fusion text tower runs at the image precision.
 | Typed decisions (GLiClass) | `Decider` / `decide` | `knowledgator/gliclass-small-v1.0`, `knowledgator/gliclass-v4-edge` | fp32 (v4-edge also q8) |
 | Typed decisions (Laya markers) | `LayaDecider` / `laya` | `convaiinnovations/laya-{typed-decisions,english,multilingual}` | fp32 (CUDA fp16 variants) |
 | Typed decisions (decider-2B slots) | `Decider2B` / `decider2b` | `Mapika/decider-2b` | fp32, q8 |
-| Speech synthesis (Supertonic 3) | `Supertonic` / `tts` (`tts` feature) | `Supertone/supertonic-3` (pinned, not a registry entry) | fp32 |
+| Speech synthesis (Supertonic 3) | `Supertonic` / `tts` (`tts` feature) | `opticsWolf/supertonic-3` (pinned; not a registry entry) | fp32 |
 | Custom models under known kinds | `register_task` / `register_model`, `load_registry_file` | caller-supplied `owner/name` ids | caller-declared, flagged-unmeasured unless validated |
 
 Full artifact repos and per-entry licences live in
@@ -87,11 +87,12 @@ in, 31 languages including German and English, ten preset voices (`M1`..`M5`,
 (return `false` to cancel), and the concatenation equals `synthesize`'s output,
 so a player can start on the first chunk.
 
-- Weights: [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3)
-  pinned at `3cadd1ee6394adea1bd021217a0e650ede09a323` (398 MB, downloaded
-  once into the HF cache); the archived mirror
-  `supertone-oss-archive/supertonic-3` @ `aafc6e32…` has the same layout.
-  `Supertonic::open_dir` takes an offline copy.
+- Weights: [`opticsWolf/supertonic-3`](https://huggingface.co/opticsWolf/supertonic-3)
+  pinned at `32072b12460a2d6f85fbca4e0ca548668c0b4862` (398 MB, downloaded
+  once into the HF cache), a byte-identical mirror of the archived upstream
+  `Supertone/supertonic-3` @ `3cadd1ee…`, which stays as the fallback (all 16
+  model and voice files match by size and SHA-256). `Supertonic::open_dir`
+  takes an offline copy.
 - **Licence: the weights are OpenRAIL-M**, not the MIT/Apache-2.0 of the rest
   of the crate: no impersonation without consent, and generated audio must be
   disclosed as machine-generated. The Rust text preparation, chunking and

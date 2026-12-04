@@ -13,7 +13,10 @@
 //! library itself returns samples and lets the caller decide. The output is
 //! synthetic speech: disclose it when publishing (OpenRAIL-M requires it).
 
-use embroider::{DeviceReq, SynthOptions, Supertonic, VoiceStyle, SUPERTONIC3_REVISION};
+use embroider::{
+    DeviceReq, SynthOptions, Supertonic, VoiceStyle, SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_MODEL,
+    SUPERTONIC3_REVISION,
+};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -29,13 +32,13 @@ fn main() {
         Err(_) => Supertonic::open(DeviceReq::Cpu, None),
     }
     .expect("open Supertonic 3");
-    eprintln!(
-        "Supertonic 3: {} Hz, voice {voice_name}, revision {}",
-        tts.sample_rate(),
-        std::env::var("EMBROIDER_E2E_TTS_DIR")
-            .map(|d| format!("local ({d})"))
-            .unwrap_or_else(|_| SUPERTONIC3_REVISION.to_string())
-    );
+    let weights = match std::env::var("EMBROIDER_E2E_TTS_DIR") {
+        Ok(dir) => format!("local copy ({dir})"),
+        Err(_) => format!(
+            "{SUPERTONIC3_MODEL}@{SUPERTONIC3_REVISION} (fallback {SUPERTONIC3_FALLBACK_MODEL})"
+        ),
+    };
+    eprintln!("Supertonic 3: {} Hz, voice {voice_name}, weights {weights}", tts.sample_rate());
 
     let voice: VoiceStyle = tts.voice(&voice_name).expect("preset voice");
     let opts = SynthOptions::default();

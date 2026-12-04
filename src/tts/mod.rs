@@ -54,24 +54,24 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The Hugging Face repo the weights come from.
+/// Primary weight source: a byte-identical mirror of the upstream repo,
+/// served from the project's own namespace.
 ///
-/// The upstream project was archived in September 2026; this repo is the
-/// live one (30k+ downloads a month), the `supertone-oss-archive` mirror is
-/// the frozen fallback if it ever disappears.
-pub const SUPERTONIC3_MODEL: &str = "Supertone/supertonic-3";
+/// Upstream (`Supertone/supertonic-3`) was archived in September 2026 and
+/// may disappear; [`SUPERTONIC3_FALLBACK_MODEL`] keeps that repo's last
+/// good snapshot. Both carry the same `onnx/` and `voice_styles/` files —
+/// verified by size and SHA-256 of every file — so `open()` can move
+/// between them without changing a byte of audio.
+pub const SUPERTONIC3_MODEL: &str = "opticsWolf/supertonic-3";
 /// Pinned revision of [`SUPERTONIC3_MODEL`] — the commit `main` pointed at
-/// when the runner was written (2026-12-04, `onnx/` + `voice_styles/`
-/// present, 398 MB of weights).
-pub const SUPERTONIC3_REVISION: &str = "3cadd1ee6394adea1bd021217a0e650ede09a323";
-/// Frozen archive mirror of the same weights, same layout — used only if
-/// [`SUPERTONIC3_MODEL`] is gone. Its `main` at the time of writing is
-/// `aafc6e32416a594460b32413efc49d7fe4ce6d46`; the file layout is
-/// byte-identical, so a fallback needs no code change beyond swapping the
-/// repo id.
-pub const SUPERTONIC3_ARCHIVE_MODEL: &str = "supertone-oss-archive/supertonic-3";
-/// `main` of [`SUPERTONIC3_ARCHIVE_MODEL`] as of 2026-12-04.
-pub const SUPERTONIC3_ARCHIVE_REVISION: &str = "aafc6e32416a594460b32413efc49d7fe4ce6d46";
+/// when the mirror was verified (2026-12-04; 16 model/voice files, all
+/// SHA-256-equal to upstream, 398 MB of weights).
+pub const SUPERTONIC3_REVISION: &str = "32072b12460a2d6f85fbca4e0ca548668c0b4862";
+/// Fallback source, used only when the mirror cannot be fetched: upstream's
+/// own snapshot, same file layout and same bytes.
+pub const SUPERTONIC3_FALLBACK_MODEL: &str = "Supertone/supertonic-3";
+/// Pinned revision of [`SUPERTONIC3_FALLBACK_MODEL`].
+pub const SUPERTONIC3_FALLBACK_REVISION: &str = "3cadd1ee6394adea1bd021217a0e650ede09a323";
 
 /// Preset speakers shipped as `voice_styles/<name>.json`.
 pub const SUPERTONIC3_VOICES: &[&str] = &[
@@ -205,26 +205,57 @@ pub struct Supertonic {
 impl Supertonic {
     /// Download (cached in the HF hub cache) and open the pinned snapshot.
     ///
-    /// `revision` overrides the pin — pass `None` in production so a
-    /// model update can never change the audio under an existing index of
-    /// documents. Weights are ~398 MB; the download happens once.
+    /// Tries [`SUPERTONIC3_MODEL`], then [`SUPERTONIC3_FALLBACK_MODEL`]; a
+    /// warning names the repo actually used when the fallback fires. Both are
+    /// pinned and byte-identical, so the audio does not depend on which one
+    /// served. `revision` overrides the pin for the primary repo — a caller
+    /// that pins a revision owns the source, so no fallback is attempted.
+    /// Weights are ~398 MB; the download happens once.
     pub fn open(device: DeviceReq, revision: Option<&str>) -> Result<Self> {
-        let revision = revision.map(str::to_string).or_else(|| Some(SUPERTONIC3_REVISION.to_string()));
+        let sources: Vec<(&str, &str)> = match revision {
+            Some(rev) => vec![(SUPERTONIC3_MODEL, rev)],
+            None => vec![
+                (SUPERTONIC3_MODEL, SUPERTONIC3_REVISION),
+                (SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_FALLBACK_REVISION),
+            ],
+        };
+        let mut failures: Vec<String> = Vec::new();
+        for (i, (repo, rev)) in sources.iter().enumerate() {
+            match Self::fetch_snapshot(repo, rev, device) {
+                Ok(tts) => return Ok(tts),
+                Err(e) => {
+                    failures.push(format!("{repo}@{rev}: {e:#}"));
+                    if let Some((next, _)) = sources.get(i + 1) {
+                        eprintln!(
+                            "embroider: Supertonic weights unavailable from {repo} ({e:#}); \
+                             falling back to {next}"
+                        );
+                    }
+                }
+            }
+        }
+        Err(anyhow!(
+            "could not fetch the Supertonic 3 weights:\n  {}",
+            failures.join("\n  ")
+        ))
+    }
+
+    /// Fetch every model file from one repo/revision, then open the sessions.
+    fn fetch_snapshot(repo: &str, revision: &str, device: DeviceReq) -> Result<Self> {
         let mut onnx_dir: Option<PathBuf> = None;
         for file in ONNX_FILES {
-            let path = crate::acquire::fetch_repo_file(
-                SUPERTONIC3_MODEL,
-                file,
-                revision.as_deref(),
-                None,
-            )?;
+            let path = crate::acquire::fetch_repo_file(repo, file, Some(revision), None)?;
             if file.ends_with("tts.json") {
                 onnx_dir = path.parent().map(Path::to_path_buf);
             }
         }
-        let onnx_dir = onnx_dir
-            .ok_or_else(|| anyhow!("{} did not resolve to a snapshot directory", SUPERTONIC3_MODEL))?;
-        Self::load(onnx_dir, Source::Hub { repo: SUPERTONIC3_MODEL.to_string(), revision }, device)
+        let onnx_dir =
+            onnx_dir.ok_or_else(|| anyhow!("{repo} did not resolve to a snapshot directory"))?;
+        Self::load(
+            onnx_dir,
+            Source::Hub { repo: repo.to_string(), revision: Some(revision.to_string()) },
+            device,
+        )
     }
 
     /// Open a local copy laid out like the HF repo (offline, tests):
@@ -567,6 +598,19 @@ mod tests {
             .to_string();
         assert!(e.contains("Supertonic model file not found"), "{e}");
         assert!(e.contains("onnx/tts.json"), "{e}");
+    }
+
+    #[test]
+    fn weight_sources_are_pinned_pairs() {
+        for repo in [SUPERTONIC3_MODEL, SUPERTONIC3_FALLBACK_MODEL] {
+            let (owner, name) = repo.split_once('/').expect("owner/name");
+            assert!(!owner.is_empty() && name == "supertonic-3", "{repo}");
+        }
+        for rev in [SUPERTONIC3_REVISION, SUPERTONIC3_FALLBACK_REVISION] {
+            assert_eq!(rev.len(), 40, "{rev}");
+            assert!(rev.chars().all(|c| c.is_ascii_hexdigit()), "{rev}");
+        }
+        assert_ne!(SUPERTONIC3_MODEL, SUPERTONIC3_FALLBACK_MODEL);
     }
 
     #[test]

@@ -19,8 +19,10 @@ untouched, and `0.16.1` consumers see no change until they opt in.
   [`Audio`] clip; `synthesize_streaming` hands each chunk to a callback
   and stops when it returns `false`, with the same samples as `synthesize`
   when concatenated. `voice()` fetches and caches preset styles,
-  `open_dir()` opens an offline copy, and `open()` downloads the pinned
-  snapshot (`Supertone/supertonic-3` @ `3cadd1ee`) once.
+  `open_dir()` opens an offline copy, and `open()` downloads a pinned
+  snapshot — `opticsWolf/supertonic-3` @ `32072b12` (a byte-identical
+  mirror, verified file by file), falling back to `Supertone/supertonic-3`
+  @ `3cadd1ee` if the mirror cannot be fetched.
 - **`preprocess_text` and `chunk_text`** — the model's text contract as
   public, pure functions: NFKD normalisation, emoji and symbol stripping,
   the `<lang>…</lang>` wrapper, and character-counted chunking

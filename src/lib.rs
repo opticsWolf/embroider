@@ -104,7 +104,7 @@ pub use rerank::{
 #[cfg(feature = "tts")]
 pub use tts::{
     chunk_text, preprocess_text, Audio, Supertonic, SynthOptions, VoiceStyle,
-    SUPERTONIC3_ARCHIVE_MODEL, SUPERTONIC3_ARCHIVE_REVISION, SUPERTONIC3_LANGS,
+    SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_FALLBACK_REVISION, SUPERTONIC3_LANGS,
     SUPERTONIC3_MAX_CHARS, SUPERTONIC3_MODEL, SUPERTONIC3_REVISION, SUPERTONIC3_VOICES,
 };
 #[cfg(feature = "runtime")]
