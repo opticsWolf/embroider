@@ -5,29 +5,71 @@ All notable changes to `embroider` are documented here. Format follows
 
 ## [0.17.0] — 2026-12-04
 
-Supertonic 3 text-to-speech, behind a new `tts` feature. No existing
-contract moves: embeddings, rerank, decisions and the Python layer are
-untouched, and `0.16.1` consumers see no change until they opt in.
+Supertonic 3 text-to-speech arrives as a first-class registry kind,
+`tts` — the same `embroider.open`, the same Python factory, the same HTTP
+host. Vectors are untouched: embeddings, rerank and decisions produce the
+same numbers, so nothing needs re-indexing.
 
 ### Added
 
-- **`embroider::tts::Supertonic` — speech synthesis.** Four ONNX graphs
-  (duration predictor, text encoder, flow-matching vector estimator,
-  vocoder) over raw text: 32 language codes (German and English among
-  them), ten preset voices (`SUPERTONIC3_VOICES`), CPU by default through
-  the usual `DeviceReq`/provider fallback. `synthesize` returns one
-  [`Audio`] clip; `synthesize_streaming` hands each chunk to a callback
-  and stops when it returns `false`, with the same samples as `synthesize`
-  when concatenated. `voice()` fetches and caches preset styles,
-  `open_dir()` opens an offline copy, and `open()` downloads a pinned
-  snapshot — `opticsWolf/supertonic-3` @ `32072b12` (a byte-identical
-  mirror, verified file by file), falling back to `Supertone/supertonic-3`
-  @ `3cadd1ee` if the mirror cannot be fetched.
+- **`SpeechSpec` and `ArtifactSet` — a speech registry.** A speech model is
+  not one graph plus a sidecar: it is four graphs (duration predictor, text
+  encoder, flow-matching vector estimator, vocoder), `onnx/tts.json`, the
+  unicode indexer and `voice_styles/*.json`. `ArtifactSet` describes that
+  bundle — every file naming its own repo, revision and in-repo path, plus
+  the source that lazily fetched voices come from — and `SpeechSpec` pairs
+  one fp32 set with an optional int8 set and the byte-identical mirror
+  fallbacks. `builtin_speech`, `lookup_speech`, `resolve_speech` and
+  `speech_artifact_precision` complete the seam, and `available_models()`
+  lists the row with `kind: "tts"` and `max_chars: 300`.
+- **`Supertonic::open(model_id, revision, cache_dir, device, precision)` —
+  speech synthesis over the registry.** Four ONNX graphs over raw text: 31
+  language codes plus `na` (German and English among them), ten preset
+  voices (`SUPERTONIC3_VOICES`), CPU by default through the usual
+  `DeviceReq`/provider fallback. Precision follows the crate's rules with a
+  speech twist: `Auto`, `Fp16` and `Q8` all resolve to `Fp32` (there is no
+  fp16 or q8 tier), while `Int8` takes the community int8 bundle when the
+  spec lists one and otherwise falls back to fp32 with a stderr warning; a
+  caller-pinned `revision` suppresses the fallback source. `model_id()`,
+  `precision()`, `used_cuda()` and `sample_rate()` report what loaded, and
+  `open_dir()` stays the offline seam (an assembled directory in the HF
+  layout, which is also how an int8 tree is reproduced by hand).
+  `synthesize` returns one [`Audio`] clip; `synthesize_streaming` hands each
+  chunk to a callback and stops when it returns `false`, with the same
+  samples as `synthesize` when concatenated. Preset styles are fetched once
+  by `voice()` and cached.
+- **The int8 tier, wired.** `Precision::Int8` / `precision="int8"` fetches
+  the community export
+  (`csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11` @ `cca5a0e6`):
+  the vector estimator and vocoder only, because the export's duration
+  predictor, text encoder and `tts.json` are byte-identical to fp32
+  (verified by SHA-256), so the bundle takes them from the mirror.
+  398.4 → 144.8 MB.
+- **`embroider._native.Supertonic` — the PyO3 class.** Static
+  `open(model_id="opticsWolf/supertonic-3", revision=None, cache_dir=None,
+  device="auto", precision=None)` and `open_dir(dir, device="auto")`,
+  `sample_rate()`, the `model_id` / `precision` / `used_cuda` properties
+  (parity with every other loader) and `voices()`,
+  `synthesize(...) -> (samples, sample_rate)` and
+  `synthesize_streaming(...)` whose `on_chunk(samples, sample_rate)`
+  returns truthy to continue. `embroider.KINDS` ends with `"tts"` and
+  `OPEN_KWARGS["tts"]` takes `revision`, `cache_dir`, `device` and
+  `precision`, so `embroider.open("tts", "opticsWolf/supertonic-3",
+  precision="int8")` works and `open(None, id)` infers the kind from
+  `available_models()`. `describe()` adds `max_chars` and no `space`:
+  speech has no vector space.
+- **`POST /v1/audio/speech`.** `python -m embroider.serve --kind tts`
+  serves the new route (also `/audio/speech`): `{input, voice?, lang?,
+  steps?, speed?, silence_secs?, seed?, response_format?}` in, one clip of
+  `audio/wav` out — mono 16-bit PCM, 44.1 kHz for the shipped weights. A
+  non-wav `response_format` is `400`, and `/tokenize` answers `501` for
+  `tts`, which is not a text kind.
 - **`preprocess_text` and `chunk_text`** — the model's text contract as
   public, pure functions: NFKD normalisation, emoji and symbol stripping,
   the `<lang>…</lang>` wrapper, and character-counted chunking
   (paragraphs → sentences → commas → words, abbreviation-aware). Chunk
-  limits count characters, so German umlauts are not halved.
+  limits count characters, so German umlauts are not halved; the ceiling
+  is `SUPERTONIC3_MAX_CHARS` (300, 120 for Korean and Japanese).
 - **`SynthOptions`** — `steps` (8; valid 2..=16), `speed` (1.05; valid
   0.7..=2.0), `silence_secs` (0.3 between chunks) and an optional `seed`
   for reproducible noise; out-of-range values are refused, not clamped.
@@ -40,16 +82,25 @@ untouched, and `0.16.1` consumers see no change until they opt in.
 
 ### Notes
 
-- The `tts` feature is **not** in `default`: it adds `regex`,
-  `unicode-normalization`, `rand` and `rand_distr` to the dependency tree.
+- The `tts` feature is **not** in `default` for Rust builds: it adds
+  `regex`, `unicode-normalization`, `rand` and `rand_distr` to the
+  dependency tree. The wheel's `extension-module` feature now includes
+  `tts`, so `pip install embroider` ships speech; the 398 MB of weights
+  stay lazy, fetched on first use.
 - **The weights are OpenRAIL-M**, unlike the MIT/Apache-2.0 of the crate:
   no impersonation without consent, and generated audio must be disclosed
   as machine-generated. The text prep, chunking and latent arithmetic are
   ported from the MIT-licensed Supertonic reference port
   (`supertone-oss-archive/supertonic`, `rust/src/helper.rs`), attributed
   in `src/tts/mod.rs`.
-- `ort` stays pinned at `=2.0.0-rc.13`. The Python/PyO3 layer is
-  unchanged (no `tts` bindings yet).
+- `ort` stays pinned at `=2.0.0-rc.13`.
+- **int8 is explicit only, and its win is size, not speed.** Measured on a
+  CPU box (3 reps, ORT 1.30): RTF 0.49/0.33/0.28 against fp32's
+  0.45/0.33/0.26, with durations sample-exact, envelope correlation
+  0.94–0.997 and log-mel correlation 0.97–0.98 at 4.1–4.6 dB MAE. No WER
+  gate exists, so the quality call is the caller's. The weights stay
+  OpenRAIL-M even though the export repo's `LICENSE` file is MIT —
+  Supertone's code licence, which does not relicence derived weights.
 
 ## [0.16.1] — 2026-11-30
 

@@ -10,7 +10,9 @@ pip install embroider
 ```
 
 ```rust
-embroider = "0.15"  // shared ORT plumbing; embedding (Jina v5 + Gemma 2) + rerank/decide engines included
+embroider = "0.17"  // shared ORT plumbing; embedding (Jina v5 + Gemma 2) + rerank/decide engines included
+// speech is opt-in and does not change that default:
+// embroider = { version = "0.17", features = ["tts"] }
 ```
 
 Needs exactly one ONNX Runtime: `onnxruntime==1.31.1` (or
@@ -35,11 +37,12 @@ embroider.locate_runtime()   # 0.15: {dylib, source, version}; runs on import,
 import embroider
 m = embroider.open("embed", "google/embeddinggemma-2", truncate_dim=512, device="cpu")
 m = embroider.open(None, "convaiinnovations/laya")   # kind from the registry
-embroider.KINDS        # embed, vision, rerank, decide, decide-laya, decide-2b
+embroider.KINDS        # embed, vision, rerank, decide, decide-laya, decide-2b, tts
 embroider.OPEN_KWARGS  # what each kind's open takes (others: TypeError)
 m.describe()           # id, kind, engine_version, contract, revision (sha), device,
                        # precision, max_length, family; embed/vision: dim, native_dim,
-                       # ladder, tuning, space; fused vision: text_partner_space
+                       # ladder, tuning, space; fused vision: text_partner_space;
+                       # tts: max_chars, and no space
 m.space                # "embroider/<id>@<sha>:<prec>:<dim>:<max_len>:<tuning>:v1"
 m.text_space           # fused vision only: the partner text space
 m.tokenize("text")     # token ids, or None when no tokenizer opens by id
@@ -61,7 +64,7 @@ from embroider import JinaV5
 m = JinaV5.open("jinaai/jina-embeddings-v5-text-small-retrieval")
 v = m.encode("what do badgers eat?", task="query")       # task: query | document
 vs = m.encode_batch(["a", "b"], task="document")         # sequential by design
-m.dim(), m.used_cuda(), m.precision(), m.model_id()     # introspection
+m.dim, m.used_cuda, m.precision, m.model_id       # properties: no parentheses
 m.count_tokens("long text...")                           # session's max_length applies
 
 # nano (compact) / pinned revision / cache dir / dim / device / ceiling / weights / arena
@@ -71,7 +74,7 @@ m = JinaV5.open("jinaai/jina-embeddings-v5-text-nano-retrieval",
 # air-gapped: local files only, zero network (both or neither)
 m = JinaV5.open_files("model.onnx", "tokenizer.json")
 
-# what the registries hold (ids, kind=embed|rerank|decide, ladders,
+# what the registries hold (ids, kind=embed|vision|rerank|decide|tts, ladders,
 # precisions, vision text_partner; task rows leave vector-space keys empty;
 # + source=builtin|registered, measured=true|false on every row)
 from embroider import available_models
@@ -458,11 +461,150 @@ like GLiClass's `ReduceMax`). Keys are stable (`ort_dylib`,
 m = JinaV5.open_files("model.onnx", "tokenizer.json")
 # precision selection does not apply here — the files are what they are
 # (reported precision reads fp32; pass FP16 files explicitly for FP16)
+# speech is the exception: its seam is `Supertonic::open_dir` / `open_dir`,
+# because a speech model is a directory (onnx/ + voice_styles/), not one pair
 ```
 
 Same bytes in → same vectors out (test-pinned against HF acquisition).
 OKFgraph's `OKFRouter(model_path=..., tokenizer_path=...)` uses these (both
 or neither; missing files raise `FileNotFoundError` at construction).
+
+## Speech synthesis (0.17, registry kind `tts`)
+
+Python first: `"tts"` is a registry kind, so the usual factory and host apply.
+
+```python
+import embroider
+
+m = embroider.open("tts", "opticsWolf/supertonic-3", precision="int8")
+# or infer the kind: embroider.open(None, "opticsWolf/supertonic-3")
+m.model_id, m.precision           # the id and the tier that actually loaded:
+                                  # "opticsWolf/supertonic-3", "int8"
+                                  # (both attributes; `Model.model_id` wins
+                                  #  over the native getter, same value)
+m.sample_rate()                   # 44_100 — from onnx/tts.json
+m.used_cuda                       # a property, like every other loader
+m.voices()                        # ["M1".."M5", "F1".."F5"]
+
+samples, rate = m.synthesize("Guten Morgen.", "de")   # (list[float], 44_100)
+samples, rate = m.synthesize("Guten Morgen.", "de", voice="F2",
+                             steps=10, speed=1.0,
+                             silence_secs=0.2, seed=42)
+
+def on_chunk(samples, rate):         # (samples, sample_rate); truthy continues
+    player.push(samples)
+    return True                      # falsy stops the run
+
+m.synthesize_streaming("Ein Satz. Noch einer.", "de", on_chunk)
+
+m.describe()["max_chars"]            # 300: chunks are bounded by characters
+# describe() carries the usual identity plus max_chars, and no "space":
+# speech has no vector space to pin
+```
+
+```bash
+python -m embroider.serve --kind tts --model opticsWolf/supertonic-3 --port 8811
+# POST /v1/audio/speech {"input": "...", "lang": "de"}
+#   -> audio/wav, mono 16-bit, 44.1 kHz; a non-wav response_format is 400
+# /tokenize answers 501 for tts — it is not a text kind (routes: docs/serve.md)
+```
+
+Rust: the same registry, precision explicit.
+
+```rust
+// Cargo: embroider = { version = "0.17", features = ["tts"] }
+// `tts` implies `runtime` and is NOT in `default` for Rust builds: it adds
+// regex, unicode-normalization, rand and rand_distr. The wheel's
+// `extension-module` feature includes `tts`, so Python never opts in.
+use embroider::{DeviceReq, Precision, SynthOptions, Supertonic};
+use std::path::Path;
+
+let tts = Supertonic::open(
+    "opticsWolf/supertonic-3",  // model_id: a registry id, or the same layout
+    None,                       // revision: Some(sha) pins it, no fallback
+    None,                       // cache_dir: Some(PathBuf), None = the HF cache
+    DeviceReq::Cpu,
+    Precision::Fp32,            // Auto/Fp16/Q8 -> Fp32; Int8 -> the int8 bundle
+)?;  // cached: fp32 @ 32072b12, Supertone/supertonic-3 as the fallback
+let rate = tts.sample_rate();                        // 44_100
+
+let voice = tts.voice("M1")?;                        // fetched once, cached in memory
+let audio = tts.synthesize("Guten Morgen.", "de", &voice, &SynthOptions::default())?;
+// audio.samples: mono f32 in [-1, 1]   audio.duration_secs()
+
+// for playback: each chunk as soon as it is ready, `false` cancels;
+// concatenated clips (silence included) equal `synthesize` exactly
+tts.synthesize_streaming("Ein Satz. Noch einer.", "de", &voice, &SynthOptions::default(),
+    &mut |clip| { player.push(clip.samples); true })?;
+
+// the text contract as pure functions — no session, no weights
+let clean = embroider::preprocess_text("Guten   Morgen 🙂", "de")?;   // NFKD + <de>…</de>
+let chunks = embroider::chunk_text(&clean, embroider::SUPERTONIC3_MAX_CHARS);
+
+// the offline seam: an assembled directory in the HF layout (onnx/ +
+// voice_styles/) — which is how an int8 tree is reproduced by hand
+let dir = Path::new("/models/supertonic-3");
+let offline = Supertonic::open_dir(dir, DeviceReq::Cpu)?;
+// open_dir reports fp32 whatever the files are: the layout is the input,
+// and nothing sniffs weights. Ask the registry for a reported tier.
+```
+
+`SynthOptions::default()` is the vendor setting: `steps: 8` (valid `2..=16`, the
+usable band is 5–12), `speed: 1.05` (`0.7..=2.0`, duration is divided by it),
+`silence_secs: 0.3` inserted *between* chunks, `seed: None` (fresh noise each
+call; `Some(n)` reproduces a call on the same build, platform and runtime).
+
+Constants: `SUPERTONIC3_VOICES` (ten presets, `M1`–`M5` and `F1`–`F5`),
+`SUPERTONIC3_LANGS` (31 language codes plus `na` for no tag bias),
+`SUPERTONIC3_MAX_CHARS` (300; Korean and Japanese chunk at 120),
+`SUPERTONIC3_MODEL` / `SUPERTONIC3_REVISION`, the `*_FALLBACK_*` pair and
+`SUPERTONIC3_INT8_MODEL` / `SUPERTONIC3_INT8_REVISION` for the tier below.
+`VoiceStyle::from_json_file` / `from_json_str` take a voice JSON of your own.
+
+- **A registry kind, served.** `embroider.KINDS` ends with `"tts"`;
+  `OPEN_KWARGS["tts"]` takes `revision`, `cache_dir`, `device` and `precision`
+  (speech has no `max_length` — chunks are counted in characters);
+  `available_models()` lists the row with `kind: "tts"` and `max_chars: 300`,
+  and `python -m embroider.serve --kind tts` answers `POST /v1/audio/speech`.
+  `/tokenize` does not apply to it (`501`): speech is not a text kind.
+- **Weights are OpenRAIL-M** (398 MB, one download), unlike the MIT/Apache-2.0 of
+  the crate: no impersonation without consent, generated audio must be disclosed
+  as machine-generated.
+- Fails loudly: an unknown language lists the valid codes, out-of-range
+  `steps`/`speed` are refused rather than clamped, and empty text returns an
+  empty clip at `sample_rate()`.
+- `cargo run --features tts --example supertonic -- <out_dir> <voice>` writes a
+  German and an English WAV (`hound` is a dev-dependency; the library writes no
+  audio and plays nothing).
+
+### int8 (community export, explicit only, registry tier)
+
+`precision="int8"` (Python) or `Precision::Int8` (Rust) fetches this tier: the
+registry encodes the mapping below, so nothing is assembled by hand.
+
+```text
+The fp32 layout *is* the API, so the int8 tier is just a different set of files:
+
+  onnx/duration_predictor.onnx   fp32 — byte-identical to the mirror (c3eb9141…)
+  onnx/text_encoder.onnx         fp32 — byte-identical to the mirror (c7befd5e…)
+  onnx/vector_estimator.onnx     int8 — 78.4 MB (fp32: 256.5 MB)
+  onnx/vocoder.onnx              int8 — 26.0 MB (fp32: 101.4 MB)
+  onnx/tts.json, onnx/unicode_indexer.json, voice_styles/*.json — from the mirror
+  (identical: tts.json 42078d3a…, same indexer, same ten voices)
+
+# source: csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11 @ cca5a0e6
+# (flat names: <graph>.int8.onnx; rename onto the onnx/ paths above)
+# assembled by hand, that directory is what Supertonic::open_dir takes
+```
+
+- **398.4 MB → 144.8 MB** (64% smaller). On CPU (ORT 1.30, 3 reps) it is **not
+  faster**: RTF 0.49 / 0.33 / 0.28 int8 vs 0.45 / 0.33 / 0.26 fp32.
+  Same seed, same durations to the sample; envelope correlation 0.94–0.997;
+  log-mel correlation 0.97–0.98 with 4.1–4.6 dB MAE — timing holds, timbre moves.
+- No WER gate: there are no torch goldens and no ASR in the test suite, so
+  quality is the caller's call. Listen before shipping it.
+- Weights stay **OpenRAIL-M**. The export repo's `LICENSE` file is MIT
+  (Supertone's code licence) and does not relicence derived weights.
 
 ## Rust: sessions without Jina
 
@@ -519,11 +661,17 @@ new minor version + re-index-everything notice.
 ## Testing
 
 ```bash
-cargo test --locked                      # 111 pure unit tests (no net/dylib)
+cargo test --locked                      # 116 pure unit tests (no net/dylib)
+cargo test --locked --features tts       # 149: + speech text prep, chunking, voice styles
 # vision e2e (ignored): needs ORT 1.31 dylib + weight files + CUDA ideally
 ORT_DYLIB_PATH=.../onnxruntime.dll VISION_E2E_FP32=.../model.onnx \
   VISION_E2E_FP16=.../model.onnx VISION_E2E_TOK=.../tokenizer.json \
   VISION_E2E_CUDA=1 cargo test --offline --test vision_e2e -- --ignored
+# speech e2e (ignored): EMBROIDER_E2E=1 + the 398 MB snapshot, or point
+# EMBROIDER_E2E_TTS_DIR at a local copy — gates 44.1 kHz, finite non-silent
+# samples, plausible duration, and prints RTF; EMBROIDER_E2E_TTS_INT8=1 runs
+# the same test against the int8 tier
+EMBROIDER_E2E=1 cargo test --features tts --test supertonic_e2e -- --ignored --nocapture
 ```
 
 Python parity lives with okfgraph (`tests/test_parity.py`, slow):

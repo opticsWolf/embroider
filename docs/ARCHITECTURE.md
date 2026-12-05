@@ -11,7 +11,7 @@ the design decisions and measurements behind it.
 | `providers` | provider-name matrix (`cuda`/`rocm`/`directml`/`openvino`/`coreml` + implicit `cpu`) + clone-and-fallback application (`apply_providers` = arena on; `apply_providers_with_arena` carries the flag) |
 | `probe` | corrected CUDA availability check (`OnceLock`-cached) |
 | `policy` | `DeviceReq` (`auto`/`cpu`/`cuda`) + `Precision` (`auto`/`fp32`/`fp16`/`int8`/`q8`) + explicit `SessionPolicy` (`text_embed()`, `rerank_pair()`, `decide_pair()`, `laya()`, `decider2b()`, `tts()`, `ort_defaults()`) |
-| `acquire` | validated `owner/name` parsing, HF client, tokenizer-only fetch, FP16-mirror selection for the default id, offline cache inspection (`cache_info`, generic `cache_info_files`), embedding registry (`ModelSpec`) + task registry (`TaskSpec`: rerank/decide), registration overlay |
+| `acquire` | validated `owner/name` parsing, HF client, tokenizer-only fetch, FP16-mirror selection for the default id, offline cache inspection (`cache_info`, generic `cache_info_files`), embedding registry (`ModelSpec`) + task registry (`TaskSpec`: rerank/decide) + speech registry (`SpeechSpec`, `ArtifactSet`), registration overlay |
 | `error` | anyhow-based error plumbing (`ort` errors stringified at boundaries) |
 | `diag` | runtime locator (`locate_runtime`, `ort_library_in_package`, since 0.15) and runtime inventory — `ORT_DYLIB_PATH` value, venv installs, CUDA DLLs, usability probe (`runtime_info`, `prepare_cuda_dirs`, `save_runtime_info`, `configure_runtime`) |
 | `jina` | `JinaV5` + `TokenizerHandle` (Python `Tokenizer`, since 0.14.1) — the frozen embedding contract; the handle serves every tokenizer (Jina, Gemma — verified byte-identical), never just Jina |
@@ -21,7 +21,7 @@ the design decisions and measurements behind it.
 | `decide` | `Decider` — typed decisions (`Choice`/`Score`, truncate-state-side-first, both label layouts) |
 | `laya` | `LayaDecider` — marker-layout contract, fitted temperatures, `predict_long`, binning overlay |
 | `decider2b` | `Decider2B` — slot-layout contract (Qwen3.5-2B decoder, parallel executor on CUDA) |
-| `tts` | `Supertonic` — Supertonic 3 speech synthesis (four graphs, `tts` feature, OpenRAIL-M weights) |
+| `tts` | `Supertonic` — Supertonic 3 speech synthesis as registry kind `tts` (four graphs + config, indexer and voice styles, `tts` feature, OpenRAIL-M weights) |
 
 The default (pure-Rust) build is Python-free — no `pyo3` in downstream
 trees; the `extension-module` Cargo feature gates the PyO3 bindings and
@@ -150,6 +150,15 @@ reads a zeroed dim and fails on the first batch), the C-level
 `SessionPolicy::decider2b` runs the parallel executor with default
 thread pools, and the CUDA e2e leg gates that switch.
 
+`SessionPolicy::tts()` is the mirror image, and equally deliberate: Level3,
+intra = every logical core, inter = 1, sequential executor. Speech is
+repeated single-sample runs over large conv graphs, where latency is the
+whole metric; the vector estimator is re-entered once per flow-matching
+step (eight by default) on one shape, so the parallel executor's per-run
+scheduling change — the ORT #4829 workaround Decider-2B needs — buys
+nothing and costs a re-planned graph per step. First-cut numbers, not a
+benchmark table: retune here, not in callers, if RTF ever matters more.
+
 ## The frozen contract
 
 One pipeline per model: task prefix → tokenize → ONNX forward →
@@ -232,6 +241,27 @@ pooling → L2 → Matryoshka truncate → re-normalise.
   label ids; score questions become one yes/no row per level (isolated
   fit). Noul carries BOTH criteria (`yes:` / `no:`). CPU is slow-tier
   (~1.5–2 s/row); CUDA runs the parallel executor (see above).
+- **Speech.** Four graphs in fixed order — duration predictor → text
+  encoder → vector estimator → vocoder — over raw text: NFKD and symbol
+  normalisation, `<lang>…</lang>` wrapping, then character-counted
+  chunking (300 chars, 120 for Korean and Japanese), because the duration
+  predictor's limit is character-based and scripts differ. Each chunk runs
+  `steps` flow-matching updates (8 by default) and is joined with
+  `silence_secs`. The sample rate is read from the model's own
+  `onnx/tts.json` (44.1 kHz for the shipped weights), never a constant in
+  code. `synthesize_streaming` emits each chunk instead of buffering, and
+  the concatenation equals `synthesize` — unit-pinned rather than
+  golden-pinned: there is no torch replica to diff against (the reference
+  is the vendor's own port), so the e2e gates boring properties instead —
+  44.1 kHz, finite samples in `[-1, 1]`, non-silent peak/RMS, plausible
+  duration — and prints RTF for the record. No phonemizer, no
+  `espeak-ng`, no GPL link: unicode characters are indexed directly
+  (`onnx/unicode_indexer.json`), and speaker identity is two conditioning
+  tensors (`style_ttl` `[1, 50, 256]`, `style_dp` `[1, 8, 16]`) read from
+  a voice-style JSON — no separate speaker-embedding graph. The vendor
+  graph can condition on several styles at once; this crate is
+  single-speaker by contract and refuses a batch loudly rather than
+  silently taking the first row.
 
 ## Registry and precision design
 
@@ -264,6 +294,25 @@ decider-2b, any q8 embed) falls back to the fp32 artifact, and every
 model class reads `fp32` there (`task_artifact_precision` /
 `model_artifact_precision`).
 
+Speech needed a second artifact shape. Every other model is one graph plus
+its sidecar, which `Artifact` describes; a speech model is four graphs
+(duration predictor, text encoder, vector estimator, vocoder),
+`onnx/tts.json`, the unicode indexer and ten `voice_styles/*.json` — and
+its int8 tier takes only two of those files from the quantized export and
+the rest from the fp32 mirror, because the export's other copies are
+byte-identical. `ArtifactSet` is that bundle: a pinned list of `SetFile`s,
+each naming its own repo, revision and in-repo path, plus the source the
+lazily fetched voices come from. `SpeechSpec` pairs one fp32 set with an
+optional int8 set and the byte-identical mirror fallbacks, and
+`resolve_speech` hands every set back at once so `open()` can mix them.
+`speech_artifact_precision` is where the tier resolves: `Auto`, `Fp16`
+and `Q8` all read as `Fp32` (speech has no fp16 or q8 tier, and no
+device-dependent one either), while `Int8` survives only when the spec
+lists an int8 bundle — otherwise the request reads as the fp32 that
+loaded, with a stderr warning. An unknown id takes the legacy path: the
+id *is* the repo, holding `onnx/` + `voice_styles/` at fp32, `measured`
+false.
+
 ## Identity and serving (0.15)
 
 `Model.describe()` names what actually runs: model id, kind, engine
@@ -281,10 +330,17 @@ changes only when vectors do, so a release that leaves vectors alone
 keeps every index valid. Because precision is the landed one, `space`
 matches the vectors' real space even after a tier fallback.
 
+Speech is the kind without a vector space: `describe()` carries the usual
+identity plus `max_chars` (300) and no `space`, because there is nothing
+to pin — an int8 build is a fidelity choice, not a different vector
+algebra, so no consumer holds an index that could be invalidated. Its
+route is `POST /v1/audio/speech`, one `audio/wav` clip per request;
+`/tokenize` does not apply to it.
+
 `python -m embroider.serve` puts one model of any kind behind HTTP in
 the llama.cpp shapes (`/v1/embeddings` with `task`,
-`/v1/images/embeddings`, `/v1/rerank`, `/v1/systemone`, `/tokenize`,
-`/v1/models`). `GET /v1/models` returns the `describe()` identity, so a
+`/v1/images/embeddings`, `/v1/rerank`, `/v1/systemone`,
+`/v1/audio/speech`, `/tokenize`, `/v1/models`). `GET /v1/models` returns the `describe()` identity, so a
 client can tell an embroider host from any other OpenAI-shaped server
 and pin the same `space` it would in process. The host applies the
 model's own prompts; clients send `task`, never prefixes. Measured: a

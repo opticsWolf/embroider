@@ -13,21 +13,28 @@ it runs itself.
 ```bash
 python -m embroider.serve --kind embed --model google/embeddinggemma-2 --dim 512 --port 8811
 # stderr: listening http://127.0.0.1:8811
+
+python -m embroider.serve --kind tts --model opticsWolf/supertonic-3 --port 8811
+# POST /v1/audio/speech -> audio/wav
 ```
 
 ## Arguments
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `--kind` | required | `embed`, `vision`, `rerank`, `decide`, `decide-laya`, `decide-2b` (`embroider.KINDS`) |
+| `--kind` | required | `embed`, `vision`, `rerank`, `decide`, `decide-laya`, `decide-2b`, `tts` (`embroider.KINDS`) |
 | `--model` | required | registry id or hub repo |
 | `--revision` | `None` | branch, tag or commit sha |
 | `--device` | `auto` | `auto`, `cpu`, `cuda` |
 | `--precision` | `auto` | `auto`, `fp32`, `fp16`, `int8`, `q8` (what the model ships) |
 | `--cache-dir` | hub default | Hugging Face hub cache |
-| `--dim` | `0` | embed/vision width; `0` = the model's native width |
-| `--max-length` | model's | token ceiling (not for vision) |
+| `--dim` | `0` | embed/vision width; `0` = the model's native width (refused for any other kind) |
+| `--max-length` | model's | token ceiling (not for vision; dropped for `tts`) |
 | `--host` / `--port` | `127.0.0.1` / `0` | `0` picks a free port; read it from the `listening` line |
+
+`--dim` and `--max-length` do not apply to a `tts` model: speech has no vector
+space to truncate and its chunks are counted in characters, not tokens (see
+the speech section in [quickref.md](quickref.md)).
 
 Exit codes: `2` bad arguments, `3` the model did not open (reason on
 stderr). Before opening, `import embroider` has already run
@@ -44,6 +51,7 @@ importing the Python `onnxruntime` module.
 | `POST /v1/images/embeddings` | vision | `{image \| input: base64 PNG/JPEG (or a list)}` | OpenAI embeddings shape |
 | `POST /v1/rerank` | rerank | `{query, documents, top_n?}` | `{results: [{index, relevance_score}], usage}`, best first |
 | `POST /v1/systemone` | decide-* | `{state, questions}` | `{answers, usage}` (llama.cpp's typed decisions) |
+| `POST /v1/audio/speech` | tts | `{input, voice?, lang?, steps?, speed?, silence_secs?, seed?, response_format?}` | `audio/wav`, mono 16-bit PCM at 44.1 kHz |
 | `POST /tokenize` | text kinds | `{content}` | `{tokens, count}` |
 
 A route of another kind answers `501`; a malformed body `400`.
@@ -65,6 +73,14 @@ A route of another kind answers `501`; a malformed body `400`.
   `{type, noul}`. A noul question may carry `criteria` (a string, or
   `{"true": ..., "false": ...}`); without it the instructions are the
   statement. GLiClass (`decide`) has no noul head: `501`.
+- **Speech.** `POST /v1/audio/speech` (also `/audio/speech`) takes `input`
+  (`text` is read as an alias), `voice` (`M1` by default), `lang` (a model
+  language code, `en` by default), `steps`, `speed`, `silence_secs`, `seed`
+  and `response_format`, and answers one clip as `audio/wav`: mono 16-bit
+  PCM at the model's own rate, 44.1 kHz for the shipped weights. Only `wav`
+  is served — any other `response_format` is `400`, never a converted
+  response. `/tokenize` does not apply to `tts` (`501`): speech is not a
+  text kind.
 - **Tokenize.** `count` is the model's own count (what a budget reads).
   `tokens` are the ids from `Tokenizer.open(model)`; a model whose
   tokenizer doesn't open by id gets `count` placeholders.
@@ -101,7 +117,9 @@ caller does, so the vectors match bit for bit across processes;
 `tests/test_serve_live.py` pins that at `abs=0` on CPU.
 
 Rerank and decide kinds carry the same fields minus `dim`, `ladder` and
-`space`: they are reported, never pinned. `precision` is always the
+`space`: they are reported, never pinned. A `tts` model adds `max_chars`
+(300 on the shipped weights) instead, and no `space` at all: speech has no
+vector space to pin. `precision` is always the
 weights that loaded: `auto` resolved on the landed device, and a tier
 the model doesn't ship reads as the `fp32` it fell back to.
 

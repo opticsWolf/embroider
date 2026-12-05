@@ -254,6 +254,14 @@ further acquire.rs change — that is the layer-1/layer-2 handshake to
 protect: `kind_ceiling()` and `extra_files` defaults must be
 loader-owned, not match statements in acquire.rs).
 
+Update (0.17.0): speech is the first kind whose bundle broke the
+one-graph-plus-sidecar assumption — `ArtifactSet` and `SpeechSpec` now
+carry it, with its own resolution (`resolve_speech`,
+`speech_artifact_precision`) rather than a `TaskSpec` slot. The
+`TaskLoader` trait itself is still the deferred piece: speech got a spec
+type and a runner, not a plug-in seam, so a third-party speech model
+still needs a Rust loader.
+
 ## Migration (mechanical, no behavior change)
 
 1. `kind_ceiling()`, `kind_extra_files()` extracted from today's consts.

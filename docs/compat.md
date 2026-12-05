@@ -22,6 +22,12 @@ okfgraph's suite asserts live vectors against them.
 model and task registry without ONNX Runtime), which okfgraph 0.17's
 `meta` layer uses.
 
+0.17 changes no vector or model either: speech arrives behind the opt-in
+`tts` feature (still not in `default` for Rust builds) as the registry kind
+`tts`, with its int8 tier, and the wheel now enables it — the vector kinds
+and their `space` strings are untouched, so every pin above accepts 0.17.x
+without a re-index.
+
 bobine 0.8.1 is the first release whose `[cpu]` / `[gpu]` extras pin ORT
 1.31.1; older bobine extras pin 1.29.0 and can't share an environment
 with okfgraph 0.12+.
@@ -191,7 +197,7 @@ embroider's code is MIT OR Apache-2.0. The weights its registry
 | `convaiinnovations/laya` fp32 | `opticsWolf/laya-english-fp32-onnx` (`laya-base-fp32.onnx` + sidecar) | Apache-2.0 (decide-laya, base English 512/192; near-chance zero-shot per Ollaya — faithful export, not classifier duty) |
 | `convaiinnovations/laya-multilingual` fp32 | `opticsWolf/laya-multilingual-fp32-onnx` (`laya-multi-fp32.onnx` + sidecar) | Apache-2.0 (decide-laya, multilingual mmBERT-base 1024/256; fastest CPU of the three) |
 | `Mapika/decider-2b` fp32 | `opticsWolf/decider-2b-fp32-onnx` (`model.onnx` + `model.safetensors` + `decision.json` + `calibration.json`) | Apache-2.0 (decide-2b, slot layout, 32k ctx; self-export of `7614a6c7`, torch Δ 1e-4; reference-row goldens at 5e-4 CPU+CUDA) |
-| Supertonic 3 (`tts` feature, not a registry entry) | `opticsWolf/supertonic-3` @ `32072b12` (byte-identical mirror; fallback `Supertone/supertonic-3` @ `3cadd1ee`) | OpenRAIL-M (speech synthesis: no impersonation without consent, generated audio must be disclosed as machine-generated; the Rust text prep and latent arithmetic are ported from the MIT-licensed reference port `supertone-oss-archive/supertonic`) |
+| Supertonic 3 (`tts` feature, registry kind `tts`) | `opticsWolf/supertonic-3` @ `32072b12` (byte-identical mirror; fallback `Supertone/supertonic-3` @ `3cadd1ee`); int8 export `csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11` @ `cca5a0e6` (vector estimator + vocoder only) | OpenRAIL-M (speech synthesis: no impersonation without consent, generated audio must be disclosed as machine-generated; the Rust text prep and latent arithmetic are ported from the MIT-licensed reference port `supertone-oss-archive/supertonic`; the int8 export's `LICENSE` is MIT — Supertone's code licence — and does not relicence derived weights) |
 
 - **Jina weights are non-commercial; EmbeddingGemma 2 is Apache-2.0.** Any consumer (okfgraph,
   bobine's callers) that runs the Jina entries commercially needs a commercial licence
@@ -241,6 +247,24 @@ Consumer shapes that follow from the table:
 - **Not served**: dynamic/static int8 on any decision model (rejected — the −1e4 mask
   sentinel is unquantizable, drift 2.8–9997); GLiClass-small q8 (failed the 0-flip gate);
   fp16 decider-2b (no precision story). Weight-only q8 ships where it gates clean (see table).
+- **Speech (0.17, `tts` feature, registry kind `tts`)**: Supertonic 3 is a
+  single 398 MB snapshot — four fp32 graphs (duration predictor, text
+  encoder, flow-matching vector estimator, vocoder), a unicode indexer and
+  ten voice-style JSONs. CPU by default through the usual `DeviceReq`
+  fallback, no phonemizer; RTF scales with `steps` (8 by default) and chunk
+  length, so it stays out of the latency table above — the e2e test prints
+  RTF for the record. The weights stay **OpenRAIL-M**, as the table above
+  records. **int8 is a registry tier now, explicit only and
+  community-supplied**: `precision="int8"` fetches
+  `csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11` @ `cca5a0e6`,
+  which quantizes the vector estimator (256.5 → 78.4 MB) and the vocoder
+  (101.4 → 26.0 MB) and leaves the duration predictor and text encoder
+  byte-identical to fp32 (verified by SHA-256, as is `tts.json`), so the
+  bundle takes those files from the fp32 mirror — 398.4 → 144.8 MB.
+  Measured on a CPU box (3 reps, ORT 1.30, seed 42): RTF 0.49 / 0.33 / 0.28
+  vs fp32 0.45 / 0.33 / 0.26, i.e. **no speed win**; durations sample-exact,
+  envelope correlation 0.94–0.997, log-mel correlation 0.97–0.98 with
+  4.1–4.6 dB MAE. No WER gate — quality is the caller's call.
 - **New registry entries** record the artifact's licence in this table in
   the same change. A model whose licence forbids redistributing adapted
   weights is referenced by upstream repo only, never mirrored.

@@ -11,12 +11,12 @@
 
 ## What it is
 
-`embroider` turns text — and images — into vectors, scores, and typed
-decisions: embeddings, cross-encoder rerank, and Choice/Score/Noul
-gates served through ONNX Runtime from a Rust core, with optional PyO3
-bindings. Two embedding families live in the registry — Jina v5
-(non-commercial) and EmbeddingGemma 2 (Apache-2.0) — alongside
-rerankers, GLiClass deciders, Laya marker-layout gates, and the
+`embroider` turns text — and images — into vectors, scores, typed
+decisions, and speech: embeddings, cross-encoder rerank, Choice/Score/Noul
+gates, and Supertonic 3 synthesis served through ONNX Runtime from a Rust
+core, with optional PyO3 bindings. Two embedding families live in the
+registry — Jina v5 (non-commercial) and EmbeddingGemma 2 (Apache-2.0) —
+alongside rerankers, GLiClass deciders, Laya marker-layout gates, and the
 Decider-2B slot engine. No torch, transformers, or optimum in the hot
 path, so every vector in an index stays directly comparable — or the
 encode fails loudly instead of silently forking the space.
@@ -39,6 +39,13 @@ move between in-process and hosted without re-embedding.
 |---|---|---|---|
 | Text embeddings (Jina v5, Gemma 2) | `JinaV5` / `jina` | `jinaai/jina-embeddings-v5-*`, `google/embeddinggemma-2` | fp32, fp16; int8 on nano and gemma-2 |
 | Vision → text space (Jina, Gemma) | `JinaV5Vision`, `GemmaVision` / `vision`, `gemma` | `jina-v5-omni-nano-retrieval-vision`, `google/embeddinggemma-2-vision` | fp32, fp16; int8 on gemma-2 vision |
+| Cross-encoder rerank | `Reranker` / `rerank` | `cross-encoder/ms-marco-MiniLM-L-6-v2`, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | fp32, q8 |
+| Typed decisions (GLiClass) | `Decider` / `decide` | `knowledgator/gliclass-small-v1.0`, `knowledgator/gliclass-v4-edge` | fp32 (v4-edge also q8) |
+| Typed decisions (Laya markers) | `LayaDecider` / `laya` | `convaiinnovations/laya-{typed-decisions,english,multilingual}` | fp32 (CUDA fp16 variants) |
+| Typed decisions (decider-2B slots) | `Decider2B` / `decider2b` | `Mapika/decider-2b` | fp32, q8 |
+| Speech synthesis (Supertonic 3) | `Supertonic` / registry kind `tts` (`tts` feature) | `opticsWolf/supertonic-3` (builtin speech entry; `Supertone/supertonic-3` fallback) | fp32; int8 (explicit) |
+| Custom models under known kinds | `register_task` / `register_model`, `load_registry_file` | caller-supplied `owner/name` ids | caller-declared, flagged-unmeasured unless validated |
+
 `int8` is explicit-only (never `auto`) and falls back to fp32 when a
 model has no measured artifact. The gemma-2 q8 text/vision/audio graphs
 serve from `opticsWolf/embeddinggemma-2-onnx-int8`. The text tier passed
@@ -46,16 +53,10 @@ the labelled scifact/nfcorpus retrieval gate at 768/512, and the vision
 tier passed the COCO cross-modal gate (2026-11-16). Gemma text and image
 precision must match: the fusion text tower runs at the image precision.
 
-| Cross-encoder rerank | `Reranker` / `rerank` | `cross-encoder/ms-marco-MiniLM-L-6-v2`, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | fp32, q8 |
-| Typed decisions (GLiClass) | `Decider` / `decide` | `knowledgator/gliclass-small-v1.0`, `knowledgator/gliclass-v4-edge` | fp32 (v4-edge also q8) |
-| Typed decisions (Laya markers) | `LayaDecider` / `laya` | `convaiinnovations/laya-{typed-decisions,english,multilingual}` | fp32 (CUDA fp16 variants) |
-| Typed decisions (decider-2B slots) | `Decider2B` / `decider2b` | `Mapika/decider-2b` | fp32, q8 |
-| Speech synthesis (Supertonic 3) | `Supertonic` / `tts` (`tts` feature) | `opticsWolf/supertonic-3` (pinned; not a registry entry) | fp32 |
-| Custom models under known kinds | `register_task` / `register_model`, `load_registry_file` | caller-supplied `owner/name` ids | caller-declared, flagged-unmeasured unless validated |
-
 Full artifact repos and per-entry licences live in
 [docs/compat.md](docs/compat.md) (Jina weights are non-commercial,
-EmbeddingGemma 2 and the rerank/decide entries Apache-2.0); the registry
+EmbeddingGemma 2 and the rerank/decide entries Apache-2.0, the Supertonic 3
+speech weights OpenRAIL-M); the registry
 design (builtin + overlay, flagged-unmeasured tiers, revision pins) in
 [docs/model-registry-record.md](docs/model-registry-record.md).
 
@@ -68,42 +69,21 @@ is the caller's gate). Unknown ids fall through to the legacy path (the id
 as an HF repo holding `onnx/model.onnx`); fully local weights skip
 acquisition via `open_files`.
 
-### Speech synthesis (Supertonic 3, `tts` feature)
+### Speech (0.17, `tts` feature)
 
-```rust
-// Cargo: embroider = { version = "0.17", features = ["tts"] }
-use embroider::{DeviceReq, SynthOptions, Supertonic};
-let tts = Supertonic::open(DeviceReq::Cpu, None)?;    // cached, revision-pinned
-let voice = tts.voice("M1")?;
-let audio = tts.synthesize("Guten Morgen.", "de", &voice, &SynthOptions::default())?;
-// audio.samples: mono f32 in [-1, 1] at audio.sample_rate (44 100)
-```
+0.17 adds speech synthesis on **Supertonic 3**, as a registry kind `"tts"` like
+any other: `embroider.open("tts", "opticsWolf/supertonic-3")`,
+`Supertonic::open(id, ...)` and `python -m embroider.serve --kind tts` all work,
+with the crate's usual precision rules and an explicit int8 tier. Four ONNX
+graphs over raw text — 31 languages, ten preset voices, CPU by default — so
+there is no phonemizer and no GPL component in the path. The Cargo feature is
+opt-in for Rust builds; the wheel ships it.
 
-`Supertonic` drives the four Supertonic 3 graphs (duration predictor, text
-encoder, flow-matching vector estimator, vocoder) over ONNX Runtime: raw text
-in, 31 languages including German and English, ten preset voices (`M1`..`M5`,
-`F1`..`F5`), CPU by default — no phonemizer, no `espeak-ng`, no GPL component.
-`synthesize_streaming` delivers each chunk to a callback as it is ready
-(return `false` to cancel), and the concatenation equals `synthesize`'s output,
-so a player can start on the first chunk.
-
-- Weights: [`opticsWolf/supertonic-3`](https://huggingface.co/opticsWolf/supertonic-3)
-  pinned at `32072b12460a2d6f85fbca4e0ca548668c0b4862` (398 MB, downloaded
-  once into the HF cache), a byte-identical mirror of the archived upstream
-  `Supertone/supertonic-3` @ `3cadd1ee…`, which stays as the fallback (all 16
-  model and voice files match by size and SHA-256). `Supertonic::open_dir`
-  takes an offline copy.
-- **Licence: the weights are OpenRAIL-M**, not the MIT/Apache-2.0 of the rest
-  of the crate: no impersonation without consent, and generated audio must be
-  disclosed as machine-generated. The Rust text preparation, chunking and
-  latent arithmetic are ported from the MIT-licensed reference port
-  ([`supertone-oss-archive/supertonic`](https://github.com/supertone-oss-archive/supertonic),
-  `rust/src/helper.rs`); the attribution also sits at the top of `src/tts/`.
-- embroider writes no audio files and plays nothing — samples go back to the
-  caller. `cargo run --features tts --example supertonic -- <out_dir> <voice>`
-  writes two WAVs (German + English) if you want to listen.
-- Bad input fails loudly: an unknown language lists the valid codes, and
-  out-of-range `steps`/`speed` are refused rather than clamped.
+The weights are **OpenRAIL-M**, not the MIT/Apache-2.0 of the crate: no
+impersonation without consent, and generated audio must be disclosed as
+machine-generated. Parameters, the int8 measurements and the offline seam live
+in [docs/quickref.md](docs/quickref.md); the bundle and precision design in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Install
 
@@ -116,6 +96,11 @@ pip install onnxruntime==1.31.1             # or -gpu[cuda,cudnn]==1.31.1 — ex
 exactly one runtime as above. `import embroider` finds the pip-installed
 runtime itself (`embroider.locate_runtime()`, without importing
 `onnxruntime`); `ORT_DYLIB_PATH` overrides discovery.
+
+The wheel now ships speech: the `extension-module` feature enables `tts`, so
+`embroider.open("tts", ...)` works from the same install. The dependency tree
+grows by `regex`, `unicode-normalization`, `rand` and `rand_distr`; the 398 MB
+of weights stay lazy, fetched on first use.
 
 From source: `maturin build --release`, then install the wheel
 (`maturin develop` needs pip, which uv venvs lack).
@@ -160,8 +145,8 @@ python -m embroider.serve --kind embed --model google/embeddinggemma-2 --dim 512
 ## Testing
 
 ```bash
-cargo test --locked                      # 115 pure unit tests, no net/dylib
-cargo test --locked --features tts       # 147: + text prep, chunking, voice styles
+cargo test --locked                      # 116 pure unit tests, no net/dylib
+cargo test --locked --features tts       # 149: + text prep, chunking, voice styles
 ```
 
 Engine parity is fixture-pinned and env-gated (`tests/*_e2e.rs`, ignored —
@@ -170,11 +155,13 @@ needs the ORT dylib, weight files, ideally CUDA; see the Testing section in
 (`tests/supertonic_e2e.rs`): it synthesizes a German and an English
 sentence and gates on 44.1 kHz, finite/non-silent samples and a plausible
 duration, printing RTF. It needs `EMBROIDER_E2E=1` and, unless
-`EMBROIDER_E2E_TTS_DIR` points at a local copy, a one-time ~398 MB download:
+`EMBROIDER_E2E_TTS_DIR` points at a local copy, a one-time ~398 MB download;
+`EMBROIDER_E2E_TTS_INT8=1` runs it against the int8 bundle instead of fp32:
 
 ```bash
 EMBROIDER_E2E=1 ORT_DYLIB_PATH=/path/to/onnxruntime.dll \
   cargo test --features tts --test supertonic_e2e -- --ignored --nocapture
+# EMBROIDER_E2E_TTS_INT8=1: same test, int8 tier
 ```
 
 Python parity lives with okfgraph
