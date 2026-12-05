@@ -586,6 +586,186 @@ pub fn lookup_task(model_id: &str) -> Option<TaskSpec> {
     builtin_tasks().iter().find(|m| m.id == model_id).copied()
 }
 
+/// One file of a multi-graph bundle: where to fetch it and where it lands.
+///
+/// Speech models are a *set* of files (four graphs, the model config, the
+/// unicode indexer), not one graph plus a sidecar, so [`Artifact`] cannot
+/// describe them. A per-file `repo`/`revision` lets a tier mix sources —
+/// the int8 export quantizes two graphs and reuses the mirror for the rest.
+#[derive(Clone, Copy, Debug)]
+pub struct SetFile {
+    /// Fetch from this repo instead of the set's.
+    pub repo: Option<&'static str>,
+    /// Fetch at this revision instead of the set's.
+    pub revision: Option<&'static str>,
+    /// Path inside the repo.
+    pub remote: &'static str,
+    /// Path the file must occupy locally (`onnx/<name>`).
+    pub local: &'static str,
+}
+
+/// A whole model as one pinned bundle. Same precision rules as
+/// [`Artifact`]: `Auto`/`Fp32` in, an unlisted tier falls back to fp32, and
+/// nothing is ever auto-selected into a lossy tier.
+#[derive(Clone, Copy, Debug)]
+pub struct ArtifactSet {
+    pub repo: &'static str,
+    pub revision: Option<&'static str>,
+    pub files: &'static [SetFile],
+    /// Where lazily fetched `voice_styles/<name>.json` comes from; `None`
+    /// means `repo`/`revision`.
+    pub voices_repo: Option<&'static str>,
+    pub voices_revision: Option<&'static str>,
+}
+
+/// Static contract for a speech model: an id, its chunk ceiling in
+/// characters (not tokens — the duration predictor's limit is
+/// character-based), its preset voices, and one bundle per measured tier.
+#[derive(Clone, Copy, Debug)]
+pub struct SpeechSpec {
+    pub id: &'static str,
+    /// Chunk ceiling in characters, CJK scripts hit the limit sooner and
+    /// pass their own value at call time.
+    pub max_chars: usize,
+    pub voices: &'static [&'static str],
+    pub fp32: ArtifactSet,
+    pub int8: Option<ArtifactSet>,
+    /// Byte-identical sources tried in order when the primary repo cannot
+    /// be fetched (the archived upstream, for the mirror).
+    pub fallbacks: &'static [ArtifactSet],
+}
+
+/// The pinned fp32 snapshot: our mirror of the archived upstream.
+pub const SUPERTONIC3_MODEL: &str = "opticsWolf/supertonic-3";
+/// Pinned revision of [`SUPERTONIC3_MODEL`] — the commit `main` pointed at
+/// when the mirror was verified (2026-12-04; 16 model/voice files, all
+/// SHA-256-equal to upstream, 398 MB of weights).
+pub const SUPERTONIC3_REVISION: &str = "32072b12460a2d6f85fbca4e0ca548668c0b4862";
+/// Fallback source, used only when the mirror cannot be fetched: upstream's
+/// own snapshot, same file layout and same bytes.
+pub const SUPERTONIC3_FALLBACK_MODEL: &str = "Supertone/supertonic-3";
+/// Pinned revision of [`SUPERTONIC3_FALLBACK_MODEL`].
+pub const SUPERTONIC3_FALLBACK_REVISION: &str = "3cadd1ee6394adea1bd021217a0e650ede09a323";
+/// Community int8 export. It quantizes the vector estimator and the vocoder
+/// only: those two are pinned here, everything else is taken from
+/// [`SUPERTONIC3_MODEL`] because the export's copies are byte-identical to
+/// fp32 (verified by SHA-256) and it ships `voice.bin`/`unicode_indexer.bin`
+/// instead of the JSON assets this crate loads.
+pub const SUPERTONIC3_INT8_MODEL: &str = "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
+/// Pinned revision of [`SUPERTONIC3_INT8_MODEL`].
+pub const SUPERTONIC3_INT8_REVISION: &str = "cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4";
+
+const SUPERTONIC3_FILES: &[SetFile] = &[
+    SetFile { repo: None, revision: None, remote: "onnx/tts.json", local: "onnx/tts.json" },
+    SetFile {
+        repo: None,
+        revision: None,
+        remote: "onnx/unicode_indexer.json",
+        local: "onnx/unicode_indexer.json",
+    },
+    SetFile {
+        repo: None,
+        revision: None,
+        remote: "onnx/duration_predictor.onnx",
+        local: "onnx/duration_predictor.onnx",
+    },
+    SetFile {
+        repo: None,
+        revision: None,
+        remote: "onnx/text_encoder.onnx",
+        local: "onnx/text_encoder.onnx",
+    },
+    SetFile {
+        repo: None,
+        revision: None,
+        remote: "onnx/vector_estimator.onnx",
+        local: "onnx/vector_estimator.onnx",
+    },
+    SetFile {
+        repo: None,
+        revision: None,
+        remote: "onnx/vocoder.onnx",
+        local: "onnx/vocoder.onnx",
+    },
+];
+
+const SUPERTONIC3_INT8_FILES: &[SetFile] = &[
+    SetFile {
+        repo: Some(SUPERTONIC3_MODEL),
+        revision: Some(SUPERTONIC3_REVISION),
+        remote: "onnx/tts.json",
+        local: "onnx/tts.json",
+    },
+    SetFile {
+        repo: Some(SUPERTONIC3_MODEL),
+        revision: Some(SUPERTONIC3_REVISION),
+        remote: "onnx/unicode_indexer.json",
+        local: "onnx/unicode_indexer.json",
+    },
+    SetFile {
+        repo: Some(SUPERTONIC3_MODEL),
+        revision: Some(SUPERTONIC3_REVISION),
+        remote: "onnx/duration_predictor.onnx",
+        local: "onnx/duration_predictor.onnx",
+    },
+    SetFile {
+        repo: Some(SUPERTONIC3_MODEL),
+        revision: Some(SUPERTONIC3_REVISION),
+        remote: "onnx/text_encoder.onnx",
+        local: "onnx/text_encoder.onnx",
+    },
+    SetFile {
+        repo: None,
+        revision: None,
+        remote: "vector_estimator.int8.onnx",
+        local: "onnx/vector_estimator.onnx",
+    },
+    SetFile { repo: None, revision: None, remote: "vocoder.int8.onnx", local: "onnx/vocoder.onnx" },
+];
+
+/// Supertonic 3: the only speech entry, fp32 by default and int8 on
+/// request. The int8 tier is explicit-only and not auto-selected — it is
+/// 64% smaller, not faster, and its quality gate is a listen, not a golden
+/// (see docs/compat.md).
+pub const SUPERTONIC3_SPEECH: SpeechSpec = SpeechSpec {
+    id: SUPERTONIC3_MODEL,
+    max_chars: 300,
+    voices: &["M1", "M2", "M3", "M4", "M5", "F1", "F2", "F3", "F4", "F5"],
+    fp32: ArtifactSet {
+        repo: SUPERTONIC3_MODEL,
+        revision: Some(SUPERTONIC3_REVISION),
+        files: SUPERTONIC3_FILES,
+        voices_repo: None,
+        voices_revision: None,
+    },
+    int8: Some(ArtifactSet {
+        repo: SUPERTONIC3_INT8_MODEL,
+        revision: Some(SUPERTONIC3_INT8_REVISION),
+        files: SUPERTONIC3_INT8_FILES,
+        voices_repo: Some(SUPERTONIC3_MODEL),
+        voices_revision: Some(SUPERTONIC3_REVISION),
+    }),
+    fallbacks: &[ArtifactSet {
+        repo: SUPERTONIC3_FALLBACK_MODEL,
+        revision: Some(SUPERTONIC3_FALLBACK_REVISION),
+        files: SUPERTONIC3_FILES,
+        voices_repo: None,
+        voices_revision: None,
+    }],
+};
+
+/// Builtin speech registry.
+pub fn builtin_speech() -> &'static [SpeechSpec] {
+    &[SUPERTONIC3_SPEECH]
+}
+
+/// Look up a canonical id in the speech registry. Unknown ids return `None`
+/// and take the legacy path: the id itself is the repo, holding the
+/// `onnx/` + `voice_styles/` layout at fp32.
+pub fn lookup_speech(model_id: &str) -> Option<&'static SpeechSpec> {
+    builtin_speech().iter().find(|m| m.id == model_id)
+}
+
 /// Where a resolved spec came from: frozen consts or the overlay.
 /// Surfaced in `available_models()` so consumers can key off it
 /// without parsing ids.
@@ -1035,6 +1215,133 @@ pub fn resolve_task(model_id: &str) -> Option<ResolvedTask> {
             measured: e.provenance.measured,
             registered_from: e.registered_from.clone(),
         })
+}
+
+/// One resolved bundle file: repo, revision, remote path and local path.
+#[derive(Clone, Debug)]
+pub struct ResolvedSetFile {
+    pub repo: String,
+    pub revision: Option<String>,
+    pub remote: String,
+    pub local: String,
+}
+
+/// A resolved bundle plus the source its voices come from.
+#[derive(Clone, Debug)]
+pub struct ResolvedSet {
+    pub files: Vec<ResolvedSetFile>,
+    pub voices_repo: String,
+    pub voices_revision: Option<String>,
+}
+
+impl ResolvedSet {
+    fn from_set(set: &ArtifactSet) -> Self {
+        Self {
+            files: set
+                .files
+                .iter()
+                .map(|f| ResolvedSetFile {
+                    repo: f.repo.unwrap_or(set.repo).to_string(),
+                    // A file that names another repo must name its revision
+                    // too: the set's pin belongs to the set's repo.
+                    revision: match (f.repo, f.revision) {
+                        (_, Some(rev)) => Some(rev.to_string()),
+                        (None, None) => set.revision.map(str::to_string),
+                        (Some(_), None) => None,
+                    },
+                    remote: f.remote.to_string(),
+                    local: f.local.to_string(),
+                })
+                .collect(),
+            voices_repo: set.voices_repo.unwrap_or(set.repo).to_string(),
+            voices_revision: set.voices_revision.or(set.revision).map(str::to_string),
+        }
+    }
+
+    /// The legacy layout: the id is a repo holding `onnx/` + `voice_styles/`.
+    fn legacy(repo: &str) -> Self {
+        Self {
+            files: SUPERTONIC3_FILES
+                .iter()
+                .map(|f| ResolvedSetFile {
+                    repo: repo.to_string(),
+                    revision: None,
+                    remote: f.remote.to_string(),
+                    local: f.local.to_string(),
+                })
+                .collect(),
+            voices_repo: repo.to_string(),
+            voices_revision: None,
+        }
+    }
+}
+
+/// A speech model resolved out of the registry: the bundle fp32 always
+/// ships, the int8 bundle when one is listed, and the fallbacks in order.
+#[derive(Clone, Debug)]
+pub struct ResolvedSpeech {
+    pub id: String,
+    pub max_chars: usize,
+    pub voices: Vec<String>,
+    pub set: ResolvedSet,
+    pub int8: Option<ResolvedSet>,
+    pub fallbacks: Vec<ResolvedSet>,
+    pub source: RegistrySource,
+    pub measured: bool,
+}
+
+/// Resolve a speech id. Builtins resolve to their pinned bundles; an
+/// unknown id takes the legacy path (the id is the repo, fp32 layout), and
+/// `None` never happens so callers cannot confuse "unknown" with "absent".
+pub fn resolve_speech(model_id: &str) -> ResolvedSpeech {
+    match lookup_speech(model_id) {
+        Some(spec) => ResolvedSpeech {
+            id: spec.id.to_string(),
+            max_chars: spec.max_chars,
+            voices: spec.voices.iter().map(|v| v.to_string()).collect(),
+            set: ResolvedSet::from_set(&spec.fp32),
+            int8: spec.int8.as_ref().map(ResolvedSet::from_set),
+            fallbacks: spec.fallbacks.iter().map(ResolvedSet::from_set).collect(),
+            source: RegistrySource::Builtin,
+            measured: true,
+        },
+        None => ResolvedSpeech {
+            id: model_id.to_string(),
+            // The legacy path has no registry row, so the model's own
+            // ceiling and voice list apply.
+            max_chars: SUPERTONIC3_SPEECH.max_chars,
+            voices: SUPERTONIC3_SPEECH.voices.iter().map(|v| v.to_string()).collect(),
+            set: ResolvedSet::legacy(model_id),
+            int8: None,
+            fallbacks: Vec::new(),
+            source: RegistrySource::Registered,
+            measured: false,
+        },
+    }
+}
+
+/// The precision [`resolve_speech`] actually ships: an unlisted tier falls
+/// back to fp32, exactly like [`task_artifact_precision`]. Speech has no
+/// fp16 or q8 tier, and `Int8` is never reached from `Auto`.
+pub fn speech_artifact_precision(model_id: &str, precision: Precision) -> Precision {
+    // Speech has no device-dependent tier, so `Auto` is simply fp32 — the
+    // one place where the caller's `Auto` is resolved here rather than by
+    // `Precision::resolve`.
+    let requested = match precision {
+        Precision::Auto => Precision::Fp32,
+        other => other,
+    };
+    match lookup_speech(model_id) {
+        Some(spec) => {
+            let shipped = match requested {
+                Precision::Int8 => spec.int8.is_some(),
+                Precision::Fp16 | Precision::Q8 => false,
+                _ => true,
+            };
+            if shipped { requested } else { Precision::Fp32 }
+        }
+        None => Precision::Fp32,
+    }
 }
 
 /// Resolve an embed id: builtins first, overlay second, `None` for
@@ -2297,6 +2604,65 @@ mod tests {
                 assert!(art.revision.is_some(), "{} {tier} unpinned", t.id);
             }
         }
+        for s in builtin_speech() {
+            let sets = [("fp32", Some(s.fp32)), ("int8", s.int8)]
+                .into_iter()
+                .chain(s.fallbacks.iter().map(|f| ("fallback", Some(*f))));
+            for (tier, set) in sets.filter_map(|(t, st)| st.map(|st| (t, st))) {
+                assert!(set.revision.is_some(), "{} {tier} unpinned", s.id);
+                for f in set.files {
+                    assert!(
+                        f.repo.is_none() || f.revision.is_some(),
+                        "{} {tier}: {} comes from another repo and must carry its own pin",
+                        s.id,
+                        f.remote
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn speech_precision_falls_back_and_int8_is_never_auto() {
+        // Auto/Fp16/Q8 land on fp32; int8 only when the caller asks for it.
+        for tier in [Precision::Auto, Precision::Fp16, Precision::Q8] {
+            assert_eq!(speech_artifact_precision(SUPERTONIC3_MODEL, tier), Precision::Fp32);
+        }
+        assert_eq!(
+            speech_artifact_precision(SUPERTONIC3_MODEL, Precision::Int8),
+            Precision::Int8
+        );
+        // Unknown ids have no bundle: an unlisted tier is refused to fp32.
+        assert_eq!(
+            speech_artifact_precision("someone/custom-tts", Precision::Int8),
+            Precision::Fp32
+        );
+        // The int8 bundle is explicit, and its shared files come from the
+        // mirror (the export's copies are byte-identical, its layout is not).
+        let spec = lookup_speech(SUPERTONIC3_MODEL).expect("supertonic builtin");
+        let int8 = spec.int8.expect("int8 tier listed");
+        let quantized: Vec<&str> = int8
+            .files
+            .iter()
+            .filter(|f| f.repo.is_none())
+            .map(|f| f.remote)
+            .collect();
+        assert_eq!(quantized, vec!["vector_estimator.int8.onnx", "vocoder.int8.onnx"]);
+        assert!(int8.files.iter().filter(|f| f.repo.is_some()).all(|f| f
+            .repo
+            .expect("override")
+            == SUPERTONIC3_MODEL));
+        // Resolution keeps the fp32 bundle, the int8 one and the fallbacks.
+        let resolved = resolve_speech(SUPERTONIC3_MODEL);
+        assert_eq!(resolved.set.files.len(), 6);
+        assert!(resolved.int8.is_some());
+        assert_eq!(resolved.fallbacks.len(), 1);
+        assert_eq!(resolved.max_chars, 300);
+        // An unknown id takes the legacy layout at fp32 only.
+        let custom = resolve_speech("someone/custom-tts");
+        assert!(custom.int8.is_none());
+        assert!(custom.fallbacks.is_empty());
+        assert!(custom.set.files.iter().all(|f| f.repo == "someone/custom-tts"));
     }
 
 }

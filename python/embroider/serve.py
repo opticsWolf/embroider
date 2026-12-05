@@ -18,6 +18,9 @@ embeddings``                         ...}`` -> the OpenAI shape
 ``POST /v1/rerank``      rerank      ``{query, documents, top_n?}`` ->
                                      ``{results: [{index, relevance_score}]}``
 ``POST /v1/systemone``   decide-*    llama.cpp's typed decisions
+``POST /v1/audio/speech`` tts        ``{input, voice?, lang?, steps?,
+                                     speed?, silence_secs?, seed?}`` ->
+                                     ``audio/wav`` (mono, 44.1 kHz)
 ``POST /tokenize``       text kinds  ``{content}`` -> ``{tokens, count}``
 ======================== =========== =========================================
 
@@ -28,6 +31,10 @@ embeddings``                         ...}`` -> the OpenAI shape
 - **Images**: the host decodes and resizes (:func:`embroider.prepare_image`).
 - **Tokenize**: ``count`` is the model's own count; ``tokens`` are the
   ids (placeholders when the tokenizer can't be opened by id).
+- **Speech**: one clip per request, mono 16-bit WAV; *lang* is a model
+  language code (``"de"``), *voice* a preset (``"M1"``..``"F5"``). The
+  weights are OpenRAIL-M: generated audio must be disclosed as
+  machine-generated.
 
 Exit codes: 2 for bad arguments, 3 when the model does not open (the
 reason on stderr). Once listening it prints ``listening <url>`` on stderr.
@@ -116,6 +123,41 @@ class Host:
         answer["model"] = self.model_id
         return answer
 
+    def speech(self, data: Dict[str, Any]) -> bytes:
+        """One synthesized clip as a mono 16-bit WAV."""
+        text = data.get("input", data.get("text"))
+        if not isinstance(text, str):
+            raise ValueError("input must be a string")
+        fmt = str(data.get("response_format") or "wav").lower()
+        if fmt != "wav":
+            raise ValueError(f"response_format={fmt!r}: this host serves wav")
+        voice = str(data.get("voice") or "M1")
+        lang = str(data.get("lang") or data.get("language") or "en")
+        options = {name: data[name] for name in
+                   ("steps", "speed", "silence_secs", "seed")
+                   if data.get(name) is not None}
+        with self._lock:
+            samples, rate = self.model.synthesize(text, lang, voice=voice,
+                                                  **options)
+        return _wav(samples, rate)
+
+
+def _wav(samples: Any, rate: int) -> bytes:
+    """Encode ``[-1, 1]`` float samples as a mono 16-bit WAV."""
+    import array
+    import io
+    import wave
+
+    pcm = array.array(
+        "h", (int(max(-1.0, min(1.0, float(s))) * 32767) for s in samples))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(int(rate))
+        out.writeframes(pcm.tobytes())
+    return buffer.getvalue()
+
 
 def _embedding_list(model_id: str, vectors: Any, used: int) -> Dict[str, Any]:
     return {"object": "list", "model": model_id,
@@ -175,8 +217,12 @@ def make_handler(host: Host) -> type:
 
         def _send(self, status: int, payload: Any) -> None:
             body = json.dumps(payload).encode("utf-8")
+            self._send_bytes(status, body, "application/json")
+
+        def _send_bytes(self, status: int, body: bytes,
+                        content_type: str) -> None:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -218,12 +264,14 @@ def make_handler(host: Host) -> type:
                         int(top_n) if top_n else None))
                 elif path in ("/v1/systemone", "/systemone") and kind.startswith("decide"):
                     self._send(200, host.decide(data.get("state"), data.get("questions")))
+                elif path in ("/v1/audio/speech", "/audio/speech") and kind == "tts":
+                    self._send_bytes(200, host.speech(data), "audio/wav")
                 elif path == "/tokenize" and kind in TEXT_KINDS:
                     self._send(200, host.tokenize(str(data.get("content") or "")))
                 else:
                     status = 501 if path in (
                         "/v1/embeddings", "/v1/images/embeddings", "/v1/rerank",
-                        "/v1/systemone", "/tokenize") else 404
+                        "/v1/systemone", "/v1/audio/speech", "/tokenize") else 404
                     self._send(status, {"error": f"{self.path} is not served by "
                                                  f"a {kind} model"})
             except Unsupported as exc:

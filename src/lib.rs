@@ -66,20 +66,22 @@ pub mod providers;
 #[cfg(feature = "runtime")]
 pub use acquire::{cache_info, cache_info_files, fetch_repo_file, fetch_tokenizer_file};
 pub use acquire::{
-    artifact_for, artifact_for_task, builtin_models, builtin_tasks,
-    export_registry, load_registry_file, lookup_model,
+    artifact_for, artifact_for_task, builtin_models, builtin_speech, builtin_tasks,
+    export_registry, load_registry_file, lookup_model, lookup_speech,
     lookup_task, parse_owner_name, register_model, register_task, registered_models,
-    registered_tasks, repo_for_precision, resolve_model, resolve_task, unregister_model,
+    registered_tasks, repo_for_precision, resolve_model, resolve_speech, resolve_task,
+    speech_artifact_precision, unregister_model,
     unregister_task, validate_model, validate_task, warn_if_unmeasured_model,
-    warn_if_unmeasured_task, Artifact, CacheReport, ModelSpec, Provenance, RegisteredArtifact,
-    RegisteredModel, RegisteredTask, RegistrySource, RegistrySummary, ResolvedArtifact,
-    ResolvedModel, ResolvedTask, TaskKind, TaskSpec, FP16_TEXT_MODEL, FP32_TEXT_MODEL,
+    warn_if_unmeasured_task, Artifact, ArtifactSet, CacheReport, ModelSpec, Provenance,
+    RegisteredArtifact, RegisteredModel, RegisteredTask, RegistrySource, RegistrySummary,
+    ResolvedArtifact, ResolvedModel, ResolvedSet, ResolvedSetFile, ResolvedSpeech, ResolvedTask,
+    SetFile, SpeechSpec, TaskKind, TaskSpec, FP16_TEXT_MODEL, FP32_TEXT_MODEL,
     GLICLASS_SMALL, GLICLASS_SMALL_MODEL, GLICLASS_V4_EDGE, GLICLASS_V4_EDGE_MODEL,
     LAYA_BASE, LAYA_BASE_MODEL, LAYA_MULTI, LAYA_MULTI_MODEL, LAYA_TD, LAYA_TD_MODEL,
     NANO_TEXT_MODEL, RERANK_MMARCO, RERANK_MMARCO_MODEL,
     RERANK_MINILM, RERANK_MINILM_MODEL, TEXT_NANO, TEXT_SMALL,
     EMBEDGEMMA2, EMBEDGEMMA2_FP16_REPO, EMBEDGEMMA2_MODEL, EMBEDGEMMA2_REPO,
-    EMBEDGEMMA2_VISION, EMBEDGEMMA2_VISION_MODEL,
+    EMBEDGEMMA2_VISION, EMBEDGEMMA2_VISION_MODEL, SUPERTONIC3_SPEECH,
 };
 pub use acquire::{DECIDER2B_MODEL};
 pub use acquire::{VISION_NANO, VISION_NANO_MODEL, VISION_NANO_REPO};
@@ -104,8 +106,9 @@ pub use rerank::{
 #[cfg(feature = "tts")]
 pub use tts::{
     chunk_text, preprocess_text, Audio, Supertonic, SynthOptions, VoiceStyle,
-    SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_FALLBACK_REVISION, SUPERTONIC3_LANGS,
-    SUPERTONIC3_MAX_CHARS, SUPERTONIC3_MODEL, SUPERTONIC3_REVISION, SUPERTONIC3_VOICES,
+    SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_FALLBACK_REVISION, SUPERTONIC3_INT8_MODEL,
+    SUPERTONIC3_INT8_REVISION, SUPERTONIC3_LANGS, SUPERTONIC3_MAX_CHARS, SUPERTONIC3_MODEL,
+    SUPERTONIC3_REVISION, SUPERTONIC3_VOICES,
 };
 #[cfg(feature = "runtime")]
 pub use decide::{
@@ -425,6 +428,168 @@ impl PyReranker {
     #[getter]
     fn precision(&self) -> &str {
         self.inner.precision().as_str()
+    }
+}
+
+#[cfg(all(feature = "extension-module", feature = "tts"))]
+#[pyclass(name = "Supertonic")]
+struct PySupertonic {
+    inner: std::sync::Arc<Supertonic>,
+}
+
+#[cfg(all(feature = "extension-module", feature = "tts"))]
+#[pymethods]
+impl PySupertonic {
+    #[staticmethod]
+    #[pyo3(signature = (model_id = "opticsWolf/supertonic-3", revision=None, cache_dir=None, device="auto", precision=None))]
+    fn open(
+        model_id: &str,
+        revision: Option<String>,
+        cache_dir: Option<String>,
+        device: &str,
+        precision: Option<&str>,
+    ) -> PyResult<Self> {
+        let precision = match precision {
+            None => Precision::Auto,
+            Some(s) => Precision::parse(s)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
+        };
+        let inner = Supertonic::open(
+            model_id,
+            revision.as_deref(),
+            cache_dir.map(PathBuf::from),
+            DeviceReq::parse(device)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
+            precision,
+        )
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{e:#}")))?;
+        Ok(Self { inner: std::sync::Arc::new(inner) })
+    }
+
+    /// Offline copy laid out like the HF repo (`onnx/` + `voice_styles/`),
+    /// including assembled int8 tiers: the layout is the precision.
+    #[staticmethod]
+    #[pyo3(signature = (dir, device="auto"))]
+    fn open_dir(dir: &str, device: &str) -> PyResult<Self> {
+        let inner = Supertonic::open_dir(
+            std::path::Path::new(dir),
+            DeviceReq::parse(device)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
+        )
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{e:#}")))?;
+        Ok(Self { inner: std::sync::Arc::new(inner) })
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    /// Whether the sessions landed on CUDA.
+    #[getter]
+    fn used_cuda(&self) -> bool {
+        self.inner.used_cuda()
+    }
+
+    #[getter]
+    fn model_id(&self) -> String {
+        self.inner.model_id().to_string()
+    }
+
+    /// The tier that loaded (`"fp32"` or `"int8"`; `"auto"` never survives
+    /// a resolve).
+    #[getter]
+    fn precision(&self) -> &'static str {
+        self.inner.precision().as_str()
+    }
+
+    fn voices(&self) -> Vec<String> {
+        SUPERTONIC3_VOICES.iter().map(|v| v.to_string()).collect()
+    }
+
+    /// Synthesize `text` in `lang` and return `(samples, sample_rate)`:
+    /// mono float32 in `[-1, 1]`, chunks joined with `silence_secs`.
+    #[pyo3(signature = (text, lang, voice="M1", steps=None, speed=None, silence_secs=None, seed=None))]
+    fn synthesize(
+        &self,
+        py: Python<'_>,
+        text: &str,
+        lang: &str,
+        voice: &str,
+        steps: Option<usize>,
+        speed: Option<f32>,
+        silence_secs: Option<f32>,
+        seed: Option<u64>,
+    ) -> PyResult<(Vec<f32>, u32)> {
+        let style = self.style(voice)?;
+        let opts = self.options(steps, speed, silence_secs, seed);
+        let inner = std::sync::Arc::clone(&self.inner);
+        let audio = py
+            .detach(|| inner.synthesize(text, lang, &style, &opts))
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{e:#}")))?;
+        Ok((audio.samples, audio.sample_rate))
+    }
+
+    /// Chunk by chunk: `on_chunk(samples, sample_rate)` is called as each
+    /// clip is ready, and returning `False` stops the run. The callback
+    /// holds the GIL, so it must not block.
+    #[pyo3(signature = (text, lang, on_chunk, voice="M1", steps=None, speed=None, silence_secs=None, seed=None))]
+    fn synthesize_streaming(
+        &self,
+        py: Python<'_>,
+        text: &str,
+        lang: &str,
+        on_chunk: &Bound<'_, PyAny>,
+        voice: &str,
+        steps: Option<usize>,
+        speed: Option<f32>,
+        silence_secs: Option<f32>,
+        seed: Option<u64>,
+    ) -> PyResult<()> {
+        let style = self.style(voice)?;
+        let opts = self.options(steps, speed, silence_secs, seed);
+        let mut callback = |clip: Audio| -> bool {
+            match on_chunk.call1((clip.samples, clip.sample_rate)) {
+                Ok(value) => value.is_truthy().unwrap_or(false),
+                Err(_) => false,
+            }
+        };
+        self.inner
+            .synthesize_streaming(text, lang, &style, &opts, &mut callback)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{e:#}")))?;
+        py.check_signals()?;
+        Ok(())
+    }
+}
+
+#[cfg(all(feature = "extension-module", feature = "tts"))]
+impl PySupertonic {
+    fn style(&self, voice: &str) -> PyResult<VoiceStyle> {
+        self.inner
+            .voice(voice)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:#}")))
+    }
+
+    fn options(
+        &self,
+        steps: Option<usize>,
+        speed: Option<f32>,
+        silence_secs: Option<f32>,
+        seed: Option<u64>,
+    ) -> SynthOptions {
+        let mut opts = SynthOptions::default();
+        if let Some(v) = steps {
+            opts.steps = v;
+        }
+        if let Some(v) = speed {
+            opts.speed = v;
+        }
+        if let Some(v) = silence_secs {
+            opts.silence_secs = v;
+        }
+        if seed.is_some() {
+            opts.seed = seed;
+        }
+        opts
     }
 }
 
@@ -1297,6 +1462,26 @@ fn available_models() -> Vec<std::collections::HashMap<String, String>> {
         d.insert("measured".to_string(), "true".to_string());
         d
     }));
+    // Speech rows: same columns, with the chunk ceiling in `max_chars`
+    // (speech bounds chunks by characters, never by tokens).
+    #[cfg(feature = "tts")]
+    out.extend(builtin_speech().iter().map(|s| {
+        let mut d = std::collections::HashMap::new();
+        d.insert("id".to_string(), s.id.to_string());
+        d.insert("kind".to_string(), "tts".to_string());
+        d.insert("native_dim".to_string(), String::new());
+        d.insert("max_chars".to_string(), s.max_chars.to_string());
+        d.insert("ladder".to_string(), String::new());
+        let mut prec = vec!["fp32"];
+        if s.int8.is_some() {
+            prec.push("int8");
+        }
+        d.insert("precisions".to_string(), prec.join(","));
+        d.insert("text_partner".to_string(), String::new());
+        d.insert("source".to_string(), "builtin".to_string());
+        d.insert("measured".to_string(), "true".to_string());
+        d
+    }));
     // Overlay rows ride the same columns (vector-space keys empty on the
     // task side, exactly like builtins); source/measured tell consumers
     // what they're looking at without parsing ids.
@@ -1909,6 +2094,8 @@ fn embroider(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDecider>()?;
     m.add_class::<PyLayaDecider>()?;
     m.add_class::<PyDecider2B>()?;
+    #[cfg(feature = "tts")]
+    m.add_class::<PySupertonic>()?;
     m.add_class::<PyJinaV5Vision>()?;
     m.add_class::<PyGemmaVision>()?;
     m.add_function(pyo3::wrap_pyfunction!(available_models, m)?)?;

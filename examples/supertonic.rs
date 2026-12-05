@@ -14,8 +14,8 @@
 //! synthetic speech: disclose it when publishing (OpenRAIL-M requires it).
 
 use embroider::{
-    DeviceReq, SynthOptions, Supertonic, VoiceStyle, SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_MODEL,
-    SUPERTONIC3_REVISION,
+    DeviceReq, Precision, SynthOptions, Supertonic, VoiceStyle, SUPERTONIC3_FALLBACK_MODEL,
+    SUPERTONIC3_MODEL, SUPERTONIC3_REVISION,
 };
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,13 @@ fn main() {
 
     let tts = match std::env::var("EMBROIDER_E2E_TTS_DIR") {
         Ok(dir) => Supertonic::open_dir(Path::new(&dir), DeviceReq::Cpu),
-        Err(_) => Supertonic::open(DeviceReq::Cpu, None),
+        Err(_) => Supertonic::open(
+            SUPERTONIC3_MODEL,
+            None,
+            None,
+            DeviceReq::Cpu,
+            Precision::Fp32,
+        ),
     }
     .expect("open Supertonic 3");
     let weights = match std::env::var("EMBROIDER_E2E_TTS_DIR") {

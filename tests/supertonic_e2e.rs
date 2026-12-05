@@ -18,7 +18,7 @@
 //!   unset means download the pinned snapshot into the HF cache),
 //! - `EMBROIDER_E2E_CUDA=1` to run on CUDA (default CPU).
 
-use embroider::{DeviceReq, SynthOptions, Supertonic};
+use embroider::{DeviceReq, Precision, SynthOptions, Supertonic, SUPERTONIC3_MODEL};
 use std::path::Path;
 use std::time::Instant;
 
@@ -34,11 +34,19 @@ fn rms(samples: &[f32]) -> f32 {
 }
 
 fn open(device: DeviceReq) -> Supertonic {
-    match env("EMBROIDER_E2E_TTS_DIR") {
-        Some(dir) => Supertonic::open_dir(Path::new(&dir), device),
-        None => Supertonic::open(device, None),
+    if let Some(dir) = env("EMBROIDER_E2E_TTS_DIR") {
+        return Supertonic::open_dir(Path::new(&dir), device)
+            .expect("open Supertonic 3 from EMBROIDER_E2E_TTS_DIR");
     }
-    .expect("open Supertonic 3 (set EMBROIDER_E2E_TTS_DIR for an offline copy)")
+    // Same registry path as every other model; EMBROIDER_E2E_TTS_INT8=1
+    // exercises the community int8 bundle (explicit-only tier).
+    let precision = if env("EMBROIDER_E2E_TTS_INT8").is_some() {
+        Precision::Int8
+    } else {
+        Precision::Fp32
+    };
+    Supertonic::open(SUPERTONIC3_MODEL, None, None, device, precision)
+        .expect("open Supertonic 3 from the registry")
 }
 
 #[test]

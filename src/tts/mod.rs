@@ -8,9 +8,13 @@
 //! model-sized pieces before anything touches a session.
 //!
 //! ```no_run
-//! use embroider::{DeviceReq, Supertonic, SynthOptions, SUPERTONIC3_VOICES};
+//! use embroider::{
+//!     DeviceReq, Precision, Supertonic, SynthOptions, SUPERTONIC3_MODEL, SUPERTONIC3_VOICES,
+//! };
 //! # fn demo() -> anyhow::Result<()> {
-//! let tts = Supertonic::open(DeviceReq::Cpu, None)?;      // cached, pinned
+//! let tts = Supertonic::open(
+//!     SUPERTONIC3_MODEL, None, None, DeviceReq::Cpu, Precision::Fp32,
+//! )?;                                                    // cached, pinned
 //! let voice = tts.voice(SUPERTONIC3_VOICES[0])?;          // "M1"
 //! let audio = tts.synthesize("Guten Morgen.", "de", &voice, &SynthOptions::default())?;
 //! assert_eq!(audio.sample_rate, 44_100);
@@ -41,7 +45,7 @@ pub use style::VoiceStyle;
 pub use text::{chunk_text, preprocess_text};
 
 use crate::error::{oe, Result};
-use crate::policy::{resolve_provider_names, DeviceReq, SessionPolicy};
+use crate::policy::{resolve_provider_names, DeviceReq, Precision, SessionPolicy};
 use crate::providers::apply_providers_with_arena;
 use anyhow::{anyhow, bail, Context};
 use ndarray::{Array1, Array2, Array3, Ix3};
@@ -56,27 +60,13 @@ use std::sync::Mutex;
 
 /// Primary weight source: a byte-identical mirror of the upstream repo,
 /// served from the project's own namespace.
-///
-/// Upstream (`Supertone/supertonic-3`) was archived in September 2026 and
-/// may disappear; [`SUPERTONIC3_FALLBACK_MODEL`] keeps that repo's last
-/// good snapshot. Both carry the same `onnx/` and `voice_styles/` files —
-/// verified by size and SHA-256 of every file — so `open()` can move
-/// between them without changing a byte of audio.
-pub const SUPERTONIC3_MODEL: &str = "opticsWolf/supertonic-3";
-/// Pinned revision of [`SUPERTONIC3_MODEL`] — the commit `main` pointed at
-/// when the mirror was verified (2026-12-04; 16 model/voice files, all
-/// SHA-256-equal to upstream, 398 MB of weights).
-pub const SUPERTONIC3_REVISION: &str = "32072b12460a2d6f85fbca4e0ca548668c0b4862";
-/// Fallback source, used only when the mirror cannot be fetched: upstream's
-/// own snapshot, same file layout and same bytes.
-pub const SUPERTONIC3_FALLBACK_MODEL: &str = "Supertone/supertonic-3";
-/// Pinned revision of [`SUPERTONIC3_FALLBACK_MODEL`].
-pub const SUPERTONIC3_FALLBACK_REVISION: &str = "3cadd1ee6394adea1bd021217a0e650ede09a323";
+pub use crate::acquire::{
+    SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_FALLBACK_REVISION, SUPERTONIC3_INT8_MODEL,
+    SUPERTONIC3_INT8_REVISION, SUPERTONIC3_MODEL, SUPERTONIC3_REVISION,
+};
 
 /// Preset speakers shipped as `voice_styles/<name>.json`.
-pub const SUPERTONIC3_VOICES: &[&str] = &[
-    "M1", "M2", "M3", "M4", "M5", "F1", "F2", "F3", "F4", "F5",
-];
+pub const SUPERTONIC3_VOICES: &[&str] = crate::acquire::SUPERTONIC3_SPEECH.voices;
 
 /// Language codes the model speaks, plus `na` (no language tag bias).
 pub const SUPERTONIC3_LANGS: &[&str] = &[
@@ -86,13 +76,13 @@ pub const SUPERTONIC3_LANGS: &[&str] = &[
 
 /// The model's chunk ceiling for everything but Korean and Japanese, whose
 /// scripts hit the duration predictor's limit sooner.
-pub const SUPERTONIC3_MAX_CHARS: usize = 300;
+pub const SUPERTONIC3_MAX_CHARS: usize = crate::acquire::SUPERTONIC3_SPEECH.max_chars;
 const SUPERTONIC3_MAX_CHARS_CJK: usize = 120;
 
-const ONNX_DIR: &str = "onnx";
 const VOICE_DIR: &str = "voice_styles";
 
-/// The four graphs, in the order the pipeline drives them.
+/// The four graphs plus the model config and indexer, in the order the
+/// pipeline drives them.
 const ONNX_FILES: &[&str] = &[
     "onnx/tts.json",
     "onnx/unicode_indexer.json",
@@ -185,10 +175,25 @@ struct Sessions {
 
 #[derive(Debug, Clone)]
 enum Source {
-    /// Files are resolved (and downloaded on first use) through the HF cache.
-    Hub { repo: String, revision: Option<String> },
+    /// Files resolved (and downloaded on first use) through the HF cache;
+    /// `voice_styles/<name>.json` is fetched lazily from here.
+    Hub { repo: String, revision: Option<String>, cache_dir: Option<PathBuf> },
     /// Files laid out like the HF repo root on disk.
     Dir(PathBuf),
+}
+
+/// The six resolved files a loaded model needs.
+///
+/// Explicit rather than "one snapshot directory" because a registry bundle
+/// may mix repos: the int8 tier takes two graphs from the community export
+/// and every other file from the mirror, so no single directory holds them.
+struct ModelFiles {
+    tts_json: PathBuf,
+    indexer: PathBuf,
+    duration: PathBuf,
+    text_encoder: PathBuf,
+    vector_estimator: PathBuf,
+    vocoder: PathBuf,
 }
 
 /// The Supertonic 3 runner. Construct once, share it (`Send + Sync`), and
@@ -198,64 +203,125 @@ pub struct Supertonic {
     cfg: Config,
     indexer: Vec<i64>,
     source: Source,
+    /// Registry identity: the id it was opened as and the tier that
+    /// actually loaded (`Int8` only when the int8 bundle was requested and
+    /// listed).
+    model_id: String,
+    precision: Precision,
+    /// The device the sessions landed on (accelerators are opportunistic).
+    used_cuda: bool,
     /// Preset voices are ~290 KB of JSON each; keep what has been loaded.
     voices: Mutex<HashMap<String, VoiceStyle>>,
 }
 
 impl Supertonic {
-    /// Download (cached in the HF hub cache) and open the pinned snapshot.
+    /// Download (cached in the HF hub cache) and open a speech model.
     ///
-    /// Tries [`SUPERTONIC3_MODEL`], then [`SUPERTONIC3_FALLBACK_MODEL`]; a
-    /// warning names the repo actually used when the fallback fires. Both are
-    /// pinned and byte-identical, so the audio does not depend on which one
-    /// served. `revision` overrides the pin for the primary repo — a caller
-    /// that pins a revision owns the source, so no fallback is attempted.
-    /// Weights are ~398 MB; the download happens once.
-    pub fn open(device: DeviceReq, revision: Option<&str>) -> Result<Self> {
-        let sources: Vec<(&str, &str)> = match revision {
-            Some(rev) => vec![(SUPERTONIC3_MODEL, rev)],
-            None => vec![
-                (SUPERTONIC3_MODEL, SUPERTONIC3_REVISION),
-                (SUPERTONIC3_FALLBACK_MODEL, SUPERTONIC3_FALLBACK_REVISION),
-            ],
-        };
+    /// Registry ids resolve to their pinned bundle — [`SUPERTONIC3_MODEL`]
+    /// for `opticsWolf/supertonic-3` — with the archived upstream as the
+    /// fallback source when the mirror cannot be fetched. An unknown id is
+    /// the legacy path: the id *is* the repo, holding `onnx/` +
+    /// `voice_styles/` at fp32.
+    ///
+    /// `precision` follows the same rules as the other loaders: `Auto`
+    /// lands on the fp32 bundle (speech has no device-dependent tier, and
+    /// int8 is never auto-selected), `Int8` picks the community export when
+    /// one is listed and falls back to fp32 otherwise. `revision` overrides
+    /// the pin — a caller that pins a revision owns the source, so no
+    /// fallback is attempted.
+    pub fn open(
+        model_id: &str,
+        revision: Option<&str>,
+        cache_dir: Option<PathBuf>,
+        device: DeviceReq,
+        precision: Precision,
+    ) -> Result<Self> {
+        let (_, used_cuda) = resolve_provider_names(device);
+        let precision = precision.resolve(used_cuda);
+        let precision = crate::acquire::speech_artifact_precision(model_id, precision);
+        let resolved = crate::acquire::resolve_speech(model_id);
+        if resolved.int8.is_none() && matches!(precision, Precision::Int8) {
+            eprintln!(
+                "embroider: no int8 bundle is listed for '{model_id}'; loading fp32 \
+                 (an unlisted tier falls back, it is never guessed)"
+            );
+        }
+
+        let mut sets: Vec<crate::acquire::ResolvedSet> = Vec::new();
+        match precision {
+            Precision::Int8 => sets.extend(resolved.int8.clone()),
+            _ => sets.push(resolved.set.clone()),
+        }
+        sets.extend(resolved.fallbacks.iter().cloned());
+
+        // A caller-pinned revision owns the source (no fallback), same rule
+        // as before the registry: the pin names one snapshot.
+        if revision.is_some() {
+            sets.truncate(1);
+        }
+
         let mut failures: Vec<String> = Vec::new();
-        for (i, (repo, rev)) in sources.iter().enumerate() {
-            match Self::fetch_snapshot(repo, rev, device) {
-                Ok(tts) => return Ok(tts),
+        for (i, set) in sets.iter().enumerate() {
+            let files = match Self::fetch_set(set, revision, cache_dir.clone()) {
+                Ok(files) => files,
                 Err(e) => {
-                    failures.push(format!("{repo}@{rev}: {e:#}"));
-                    if let Some((next, _)) = sources.get(i + 1) {
+                    failures.push(format!("{}: {e:#}", set.files[0].repo));
+                    if sets.len() > 1 && i + 1 < sets.len() {
                         eprintln!(
-                            "embroider: Supertonic weights unavailable from {repo} ({e:#}); \
-                             falling back to {next}"
+                            "embroider: Supertonic weights unavailable from {} ({e:#}); \
+                             falling back to {}",
+                            set.files[0].repo, sets[i + 1].files[0].repo
                         );
                     }
+                    continue;
                 }
-            }
+            };
+            let source = Source::Hub {
+                repo: set.voices_repo.clone(),
+                revision: set.voices_revision.clone(),
+                cache_dir: cache_dir.clone(),
+            };
+            return Self::load(files, source, device, resolved.id.clone(), precision, used_cuda);
         }
         Err(anyhow!(
-            "could not fetch the Supertonic 3 weights:\n  {}",
+            "could not fetch the Supertonic weights:\n  {}",
             failures.join("\n  ")
         ))
     }
 
-    /// Fetch every model file from one repo/revision, then open the sessions.
-    fn fetch_snapshot(repo: &str, revision: &str, device: DeviceReq) -> Result<Self> {
-        let mut onnx_dir: Option<PathBuf> = None;
-        for file in ONNX_FILES {
-            let path = crate::acquire::fetch_repo_file(repo, file, Some(revision), None)?;
-            if file.ends_with("tts.json") {
-                onnx_dir = path.parent().map(Path::to_path_buf);
+    /// Fetch every file of one bundle and pair each one with its role.
+    fn fetch_set(
+        set: &crate::acquire::ResolvedSet,
+        revision: Option<&str>,
+        cache_dir: Option<PathBuf>,
+    ) -> Result<ModelFiles> {
+        let mut files = ModelFiles {
+            tts_json: PathBuf::new(),
+            indexer: PathBuf::new(),
+            duration: PathBuf::new(),
+            text_encoder: PathBuf::new(),
+            vector_estimator: PathBuf::new(),
+            vocoder: PathBuf::new(),
+        };
+        for entry in &set.files {
+            let rev = revision.or(entry.revision.as_deref());
+            let path = crate::acquire::fetch_repo_file(
+                &entry.repo,
+                &entry.remote,
+                rev,
+                cache_dir.clone(),
+            )?;
+            match entry.local.as_str() {
+                "onnx/tts.json" => files.tts_json = path,
+                "onnx/unicode_indexer.json" => files.indexer = path,
+                "onnx/duration_predictor.onnx" => files.duration = path,
+                "onnx/text_encoder.onnx" => files.text_encoder = path,
+                "onnx/vector_estimator.onnx" => files.vector_estimator = path,
+                "onnx/vocoder.onnx" => files.vocoder = path,
+                other => bail!("unknown speech bundle slot '{other}'"),
             }
         }
-        let onnx_dir =
-            onnx_dir.ok_or_else(|| anyhow!("{repo} did not resolve to a snapshot directory"))?;
-        Self::load(
-            onnx_dir,
-            Source::Hub { repo: repo.to_string(), revision: Some(revision.to_string()) },
-            device,
-        )
+        Ok(files)
     }
 
     /// Open a local copy laid out like the HF repo (offline, tests):
@@ -271,36 +337,74 @@ impl Supertonic {
                 ));
             }
         }
-        Self::load(dir.join(ONNX_DIR), Source::Dir(dir.to_path_buf()), device)
+        let files = ModelFiles {
+            tts_json: dir.join("onnx/tts.json"),
+            indexer: dir.join("onnx/unicode_indexer.json"),
+            duration: dir.join("onnx/duration_predictor.onnx"),
+            text_encoder: dir.join("onnx/text_encoder.onnx"),
+            vector_estimator: dir.join("onnx/vector_estimator.onnx"),
+            vocoder: dir.join("onnx/vocoder.onnx"),
+        };
+        let (_, used_cuda) = resolve_provider_names(device);
+        Self::load(
+            files,
+            Source::Dir(dir.to_path_buf()),
+            device,
+            SUPERTONIC3_MODEL.to_string(),
+            Precision::Fp32,
+            used_cuda,
+        )
     }
 
-    fn load(onnx_dir: PathBuf, source: Source, device: DeviceReq) -> Result<Self> {
-        let cfg_text = std::fs::read_to_string(onnx_dir.join("tts.json"))
-            .context("reading onnx/tts.json")?;
+    fn load(
+        files: ModelFiles,
+        source: Source,
+        device: DeviceReq,
+        model_id: String,
+        precision: Precision,
+        used_cuda: bool,
+    ) -> Result<Self> {
+        let cfg_text = std::fs::read_to_string(&files.tts_json)
+            .with_context(|| format!("reading {}", files.tts_json.display()))?;
         let cfg: Config = serde_json::from_str(&cfg_text).context("parsing onnx/tts.json")?;
-        let indexer_text = std::fs::read_to_string(onnx_dir.join("unicode_indexer.json"))
-            .context("reading onnx/unicode_indexer.json")?;
+        let indexer_text = std::fs::read_to_string(&files.indexer)
+            .with_context(|| format!("reading {}", files.indexer.display()))?;
         let indexer: Vec<i64> =
             serde_json::from_str(&indexer_text).context("parsing onnx/unicode_indexer.json")?;
 
         let policy = SessionPolicy::tts();
         let sessions = Sessions {
-            duration: open_session(&onnx_dir.join("duration_predictor.onnx"), device, &policy)?,
-            text_encoder: open_session(&onnx_dir.join("text_encoder.onnx"), device, &policy)?,
-            vector_estimator: open_session(
-                &onnx_dir.join("vector_estimator.onnx"),
-                device,
-                &policy,
-            )?,
-            vocoder: open_session(&onnx_dir.join("vocoder.onnx"), device, &policy)?,
+            duration: open_session(&files.duration, device, &policy)?,
+            text_encoder: open_session(&files.text_encoder, device, &policy)?,
+            vector_estimator: open_session(&files.vector_estimator, device, &policy)?,
+            vocoder: open_session(&files.vocoder, device, &policy)?,
         };
         Ok(Self {
             sessions: Mutex::new(sessions),
             cfg,
             indexer,
             source,
+            model_id,
+            precision,
+            used_cuda,
             voices: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The registry id this model was opened as.
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    /// The tier that actually loaded. `Auto` resolves before load, so this
+    /// is [`Precision::Fp32`] or [`Precision::Int8`].
+    pub fn precision(&self) -> Precision {
+        self.precision
+    }
+
+    /// Whether the sessions landed on CUDA (accelerators are opportunistic).
+    pub fn used_cuda(&self) -> bool {
+        self.used_cuda
     }
 
     /// Output sample rate (44100 for the shipped weights, read from
@@ -333,12 +437,12 @@ impl Supertonic {
                 }
                 VoiceStyle::from_json_file(&path)?
             }
-            Source::Hub { repo, revision } => {
+            Source::Hub { repo, revision, cache_dir } => {
                 let path = crate::acquire::fetch_repo_file(
                     repo,
                     &format!("{VOICE_DIR}/{name}.json"),
                     revision.as_deref(),
-                    None,
+                    cache_dir.clone(),
                 )?;
                 VoiceStyle::from_json_file(&path)?
             }

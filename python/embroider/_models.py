@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from embroider import _native
 
 #: The kinds :func:`open` takes, as ``available_models()`` lists them.
-KINDS = ("embed", "vision", "rerank", "decide", "decide-laya", "decide-2b")
+KINDS = ("embed", "vision", "rerank", "decide", "decide-laya", "decide-2b", "tts")
 
 #: The ``open`` arguments each kind takes (besides ``model_id``).
 OPEN_KWARGS: Dict[str, Tuple[str, ...]] = {
@@ -32,6 +32,7 @@ OPEN_KWARGS: Dict[str, Tuple[str, ...]] = {
                     "precision", "cpu_arena"),
     "decide-2b": ("revision", "cache_dir", "device", "max_length",
                   "precision", "cpu_arena"),
+    "tts": ("revision", "cache_dir", "device", "precision"),
 }
 
 #: Version of the host wire and the ``describe()`` schema.
@@ -72,7 +73,7 @@ def _native_class(kind: str, model_id: str) -> Any:
                 else _native.JinaV5Vision)
     return {"rerank": _native.Reranker, "decide": _native.Decider,
             "decide-laya": _native.LayaDecider,
-            "decide-2b": _native.Decider2B}[kind]
+            "decide-2b": _native.Decider2B, "tts": _native.Supertonic}[kind]
 
 
 def space_id(model_id: str, revision: str, precision: str, dim: int,
@@ -169,6 +170,10 @@ class Model:
                               row.get("max_tokens") or 0),
             "family": self.model_id.rsplit("/", 1)[-1],
         }
+        if self.kind == "tts":
+            # Speech bounds chunks by characters, not tokens: `max_tokens`
+            # keeps meaning one thing across kinds.
+            identity["max_chars"] = int(row.get("max_chars") or 0)
         if self.kind in ("embed", "vision"):
             dim = int(getattr(native, "dim", 0) or 0)
             ladder = _ints(row.get("ladder", ""))
