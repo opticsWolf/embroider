@@ -27,6 +27,17 @@ The default (pure-Rust) build is Python-free — no `pyo3` in downstream
 trees; the `extension-module` Cargo feature gates the PyO3 bindings and
 is enabled only for wheel builds (maturin), the same pattern bobine uses.
 
+`tokenizers` is pinned at `0.21` with `default-features = false` and only
+`onig` + `progressbar` (0.17.1). `onig` is mandatory — tokenizers
+`compile_error!`s without `onig` or `fancy-regex` — and dropping the
+default `esaxx_fast` drops `esaxx-rs/cpp`: with `cpp` on, `esaxx-rs`'s
+`build.rs` emits a C++ archive built with `/MT`, which is the `/MT` CRT
+mismatch (`LNK2038`) downstream Windows builds hit (okfgraph). With it
+off, `esaxx-rs` has no `cc` edge and its build script does nothing; the
+pure-Rust `suffix_rs` path serves the only consumer, Unigram training.
+Embroider only loads and runs existing tokenizers, so inference and
+vectors are untouched.
+
 Since 0.15 the wheel is a Python package (`python/embroider`, maturin
 `python-source`) around the native module `embroider._native`. The
 package layer holds what is cheaper or only possible in Python:

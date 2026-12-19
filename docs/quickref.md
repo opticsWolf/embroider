@@ -31,6 +31,11 @@ embroider.locate_runtime()   # 0.15: {dylib, source, version}; runs on import,
                              # never imports onnxruntime, never overrides the env
 ```
 
+Rust builds from 0.17.1 need no C++ toolchain for tokenization:
+`tokenizers` runs with `onig` + `progressbar` only (`esaxx_fast` off), so
+`esaxx-rs` compiles no native archive and Windows MSVC no longer hits the
+`LNK2038` `/MT` CRT mismatch — inference is unchanged.
+
 ## One factory, any kind (Python, 0.15)
 
 ```python

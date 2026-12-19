@@ -3,6 +3,26 @@
 All notable changes to `embroider` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## [0.17.1] — 2026-12-19
+
+### Fixed
+
+- **`tokenizers` no longer builds a native archive (`esaxx-rs/cpp`), fixing
+  a Windows MSVC CRT mismatch for downstream builds.** `tokenizers` is now
+  declared with `default-features = false` and only `onig` +
+  `progressbar`. Dropping the default `esaxx_fast` feature drops
+  `esaxx-rs/cpp`, whose `build.rs` compiled a C++ archive with `/MT`;
+  downstream Windows builds pulling `embroider` from crates.io failed with
+  `LNK2038` (runtime-library mismatch) — okfgraph hit this. With
+  `esaxx_fast` off, `esaxx-rs` stays in the tree without its `cc`
+  dependency and its build script does nothing, using the pure-Rust
+  `suffix_rs` path instead — that path is only used for Unigram *training*,
+  which embroider never runs (it loads and runs existing tokenizers), so
+  embedding inference is unaffected. `onig` stays because `tokenizers`
+  refuses to compile without `onig` or `fancy-regex`; `progressbar` keeps
+  the upstream default UI. No API, vector or model changes; `Cargo.lock`
+  loses `esaxx-rs`'s `cc` edge.
+
 ## [0.17.0] — 2026-12-04
 
 Supertonic 3 text-to-speech arrives as a first-class registry kind,

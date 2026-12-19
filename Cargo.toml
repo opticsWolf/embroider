@@ -1,6 +1,6 @@
 [package]
 name = "embroider"
-version = "0.17.0"
+version = "0.17.1"
 edition = "2021"
 authors = ["opticsWolf <opticswolf@protonmail.com>"]
 description = "Text embroidery: Jina v5 text embeddings via ONNX Runtime (Rust core, optional PyO3 bindings) — shared by bobine and okfgraph"
@@ -47,7 +47,14 @@ extension-module = ["runtime", "tts", "dep:pyo3", "pyo3/extension-module"]
 # `ExecutionProvider::is_available` into an associated function), and a
 # caret on `2.0.0-rc.13` lets cargo pick them.
 ort = { version = "=2.0.0-rc.13", optional = true, features = ["load-dynamic", "cuda", "rocm", "directml", "openvino", "coreml", "tensorrt", "half", "ndarray"] }
-tokenizers = { version = "0.21", optional = true }
+# Defaults minus `esaxx_fast`. `onig` is required (tokenizers `compile_error!`s
+# without `onig`/`fancy-regex`); `progressbar` keeps upstream's default UI.
+# Dropping `esaxx_fast` drops `esaxx-rs/cpp`, whose `build.rs` emits a native
+# archive built with `/MT` — that is what produced `LNK2038` CRT mismatches for
+# downstream Windows builds (okfgraph). Unigram *training* then uses the pure
+# Rust `esaxx_rs::suffix_rs` path; we only load and run tokenizers, so
+# inference is unaffected.
+tokenizers = { version = "0.21", optional = true, default-features = false, features = ["onig", "progressbar"] }
 hf-hub = { version = "1.0", optional = true, features = ["blocking", "rustls-tls"] }
 ndarray = { version = "0.17", optional = true }
 pyo3 = { version = "0.29", optional = true }

@@ -105,6 +105,11 @@ of weights stay lazy, fetched on first use.
 From source: `maturin build --release`, then install the wheel
 (`maturin develop` needs pip, which uv venvs lack).
 
+From crates.io (0.17.1) a Rust build needs no C++ toolchain for
+tokenization: `tokenizers` builds without its `esaxx_fast` default, so
+`esaxx-rs` compiles no native archive and Windows MSVC builds no longer
+fail with the `/MT` CRT mismatch (`LNK2038`). Inference is unchanged.
+
 ```python
 from embroider import JinaV5
 m = JinaV5.open("jinaai/jina-embeddings-v5-text-small-retrieval")
