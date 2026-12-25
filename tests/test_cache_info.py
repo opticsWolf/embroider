@@ -51,7 +51,12 @@ def test_cache_info_validation_before_io():
 
 
 def test_cache_info_fake_cache_hit(tmp_path):
-    """The standard refs/ + snapshots/ layout is recognized offline."""
+    """The standard refs/ + snapshots/ layout is recognized offline.
+
+    Pass the fixture sha explicitly: no revision means the builtin spec's
+    pinned revision, which this fake cache does not contain (that default
+    is covered by the Rust unit tests).
+    """
     sha = "0123456789abcdef0123456789abcdef01234567"
     repo_dir = tmp_path / "models--jinaai--jina-embeddings-v5-text-nano-retrieval"
     (repo_dir / "refs").mkdir(parents=True)
@@ -61,7 +66,7 @@ def test_cache_info_fake_cache_hit(tmp_path):
     (snap / "onnx" / "model.onnx").write_bytes(b"x" * 128)
     (snap / "tokenizer.json").write_bytes(b"y" * 32)
 
-    info = embroider.cache_info(NANO, cache_dir=str(tmp_path))
+    info = embroider.cache_info(NANO, revision=sha, cache_dir=str(tmp_path))
     assert info["cached"] is True
     assert info["files"]["onnx/model.onnx"] == str(snap / "onnx" / "model.onnx")
     assert info["files"]["tokenizer.json"] == str(snap / "tokenizer.json")
