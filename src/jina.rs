@@ -277,7 +277,7 @@ pub(crate) fn build_session(
     policy: &SessionPolicy,
     cpu_arena: bool,
 ) -> Result<LoadedSession> {
-    let (provider_names, used_cuda) = resolve_provider_names(device);
+    let (provider_names, used_cuda) = resolve_provider_names(device)?;
 
     let mut builder = oe(ort::session::Session::builder())?;
     builder = policy.apply(builder)?;
@@ -355,12 +355,14 @@ impl JinaV5 {
         let ceiling = resolved.as_ref().map(|s| s.max_tokens).unwrap_or(MODEL_MAX_TOKENS);
         let max_length = check_max_length_for(max_length, ceiling)?;
 
+        parse_owner_name(&artifact_for(model_id, Precision::Fp32).repo)?;
+
         // Resolve the device BEFORE acquisition: precision follows the
         // device the session will actually land on, so CUDA-requested-
         // but-missing degrades to FP32 weights instead of stranding
-        // FP16 on CPU. (`resolve_provider_names` is OnceLock-cached;
+        // FP16 on CPU. (The library and the CUDA probe are cached;
         // `build_session` re-resolves for free.)
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = precision.resolve(used_cuda);
         if precision == Precision::Fp16 && !used_cuda
             && crate::acquire::model_artifact_precision(model_id, precision) == Precision::Fp16

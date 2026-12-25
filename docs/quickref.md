@@ -437,6 +437,7 @@ info["cached"]   # True when every required file is present
 from embroider import runtime_info, save_runtime_info, prepare_cuda_runtime
 info = runtime_info()
 info["ort_dylib"], info["sibling_provider_dlls"], info["cuda_usable"]
+info["ort_problem"]      # None, or why no model can open (library missing or older than 1.27)
 save_runtime_info("bench/run-001/runtime.json")   # pretty JSON next to the numbers (creates parent dirs)
 
 prepare_cuda_runtime()   # idempotent, never throws; the same PATH prep
@@ -454,7 +455,7 @@ first `open()` in the process (ort pins the first library it initializes, and
 even the probe counts as a first touch), `dll_dirs` prepend to `PATH`
 immediately (this is what makes `cudnn64_9.dll` resolve for cuDNN-backed ops
 like GLiClass's `ReduceMax`). Keys are stable (`ort_dylib`,
-`ort_dylib_exists`, `sibling_provider_dlls`, `cuda_usable`, `ort_installs`,
+`ort_dylib_exists`, `ort_problem`, `sibling_provider_dlls`, `cuda_usable`, `ort_installs`,
 `cuda_runtime_dlls`, `load_dirs`, `virtual_env`).
 
 ## Explicit local files (air-gapped)

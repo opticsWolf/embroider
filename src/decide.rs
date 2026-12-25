@@ -219,9 +219,11 @@ impl Decider {
             resolve_task(model_id).map(|s| s.max_tokens).unwrap_or(DECIDE_DEFAULT_MAX);
         let max_length = check_decide_limit_for(max_length, ceiling)?;
 
+        parse_owner_name(&artifact_for_task(model_id, Precision::Fp32).repo)?;
+
         // Same device→precision ordering as JinaV5/Reranker: precision
         // follows the device the session will actually land on.
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = precision.resolve(used_cuda);
         if precision == Precision::Fp16 && !used_cuda
             && crate::acquire::task_artifact_precision(model_id, precision) == Precision::Fp16

@@ -161,7 +161,7 @@ fn build_gemma_vision_session(
     device: DeviceReq,
     gpu_mem_limit: Option<u64>,
 ) -> Result<(RwLock<Session>, bool)> {
-    let (provider_names, used_cuda) = resolve_provider_names(device);
+    let (provider_names, used_cuda) = resolve_provider_names(device)?;
     let mut builder = oe(ort::session::Session::builder())?;
     builder = SessionPolicy::ort_defaults().apply(builder)?;
     if used_cuda {
@@ -266,7 +266,7 @@ impl GemmaVision {
         // landed device. Explicit fp16-on-CPU is an error here — the tower
         // activations are fp16-hostile upstream, and a hung batch is worse
         // than a refusal (same fail-fast rule as the Jina vision slot).
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = match (precision, used_cuda) {
             (Precision::Fp16, false) => {
                 return Err(anyhow!(

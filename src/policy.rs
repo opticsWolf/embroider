@@ -233,8 +233,12 @@ impl Precision {
 
 /// Resolve the internal provider list for a device request. Accelerators
 /// stay opportunistic: requested-but-missing warns once and degrades to CPU.
+///
+/// This is the first ort touch of every open, so an ONNX Runtime that is
+/// missing or too old is an error here: before any download, and before
+/// ort would panic over it.
 #[cfg(feature = "runtime")]
-pub(crate) fn resolve_provider_names(device: DeviceReq) -> (Vec<String>, bool) {
+pub(crate) fn resolve_provider_names(device: DeviceReq) -> crate::error::Result<(Vec<String>, bool)> {
     // Prepare the loader BEFORE any ort call: `cuda_available()` is this
     // process's first ORT touch, so the dylib choice and the CUDA EP's
     // cuDNN/cuBLAS deps must already be settled here — a fresh process
@@ -249,6 +253,7 @@ pub(crate) fn resolve_provider_names(device: DeviceReq) -> (Vec<String>, bool) {
         let venv = crate::diag::venv_prefix();
         let _ = crate::diag::prepare_cuda_dirs(venv.as_deref());
     }
+    crate::probe::load_runtime()?;
     let cuda = cuda_available();
     let used_cuda = cuda && !matches!(device, DeviceReq::Cpu);
     let names = match device {
@@ -269,7 +274,7 @@ pub(crate) fn resolve_provider_names(device: DeviceReq) -> (Vec<String>, bool) {
             vec![]
         }
     };
-    (names, used_cuda)
+    Ok((names, used_cuda))
 }
 
 #[cfg(test)]

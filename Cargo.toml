@@ -25,7 +25,7 @@ default = ["runtime"]
 registry = []
 # Inference and acquisition: sessions, tokenizers, HF downloads and cache
 # lookups, every model runner. On by default.
-runtime = ["registry", "dep:ort", "dep:tokenizers", "dep:hf-hub", "dep:ndarray"]
+runtime = ["registry", "dep:ort", "dep:libloading", "dep:tokenizers", "dep:hf-hub", "dep:ndarray"]
 # Supertonic 3 text-to-speech, a registry kind (`tts`): four ONNX graphs, a
 # unicode indexer and voice-style JSON, fp32 by default and the community
 # int8 bundle on request. Optional — pulling it in costs `regex`,
@@ -47,6 +47,9 @@ extension-module = ["runtime", "tts", "dep:pyo3", "pyo3/extension-module"]
 # `ExecutionProvider::is_available` into an associated function), and a
 # caret on `2.0.0-rc.13` lets cargo pick them.
 ort = { version = "=2.0.0-rc.13", optional = true, features = ["load-dynamic", "cuda", "rocm", "directml", "openvino", "coreml", "tensorrt", "half", "ndarray"] }
+# Asks an ONNX Runtime library for its version before `ort` loads it. The
+# one `ort` itself uses, so nothing new is built.
+libloading = { version = "0.9", optional = true }
 # Defaults minus `esaxx_fast`. `onig` is required (tokenizers `compile_error!`s
 # without `onig`/`fancy-regex`); `progressbar` keeps upstream's default UI.
 # Dropping `esaxx_fast` drops `esaxx-rs/cpp`, whose `build.rs` emits a native
@@ -87,6 +90,10 @@ required-features = ["runtime"]
 
 [[test]]
 name = "rerank_e2e"
+required-features = ["runtime"]
+
+[[test]]
+name = "runtime_check"
 required-features = ["runtime"]
 
 [[test]]
