@@ -104,7 +104,7 @@ v = m.<span class="syntax-link">encode</span>(<span class="syntax-muted">"what d
   </div>
   <div class="setup">
     <div><h3>Install the wheel</h3><p>Prebuilt wheels are available for Linux, Windows, and macOS (arm64) on Python 3.11–3.13. Install exactly one ONNX Runtime package alongside it—CPU or GPU, never both, since they share a module name and overwrite each other.</p><pre tabindex="0" aria-label="Installation commands"><code>pip install embroider
-pip install onnxruntime==1.32.0
+pip install onnxruntime==1.31.1
 
 # Override discovery only when needed:
 # export ORT_DYLIB_PATH=/path/to/onnxruntime.dll</code></pre></div>
@@ -171,7 +171,7 @@ m = JinaV5.open_files("model.onnx", "tokenizer.json")</code></pre></div>
       <div class="example"><span class="example-label">Conformance and tests</span><pre tabindex="0" aria-label="Testing commands"><code>cargo test --locked   # 116 pure unit tests, no net/dylib
 cargo test --locked --features tts   # 149, with speech
 
-# vision e2e (ignored): ORT 1.32 dylib + weights + CUDA
+# vision e2e (ignored): ORT 1.31 dylib + weights + CUDA
 ORT_DYLIB_PATH=.../onnxruntime.dll \
   VISION_E2E_FP32=.../model.onnx \
   VISION_E2E_FP16=.../model.onnx \
@@ -257,7 +257,7 @@ let prec = embroider::Precision::parse("fp16")?;
 let landed = prec.resolve(used_cuda);
 let policy = embroider::SessionPolicy::text_embed();</code></pre><a class="text-link" href="https://docs.rs/embroider">API docs <span aria-hidden="true">↗</span></a></article>
     <article><h3>Consumers for graphs</h3><p>OKFgraph pins the text and vision contracts and vendors the goldens, while bobine pins the session policy for its converter models. The compatibility matrix tracks which versions shipped together and why newer embroider patches within a pinned minor remain supported.</p><pre tabindex="0" aria-label="Consumer pins"><code>embroider = "0.17"  # shared ORT plumbing, Gemma 2 + Jina engines
-# okfgraph 0.21.x ↔ embroider 0.17.x ↔ ORT 1.32.0
+# okfgraph 0.21.x ↔ embroider 0.17.x ↔ ORT 1.31.1
 # okfgraph 0.15.x ↔ embroider 0.15.x ↔ ORT 1.31.1
 # okfgraph 0.12.x ↔ embroider 0.14.x ↔ ORT 1.31.1
 # okfgraph 0.11.x ↔ embroider 0.12.x ↔ ORT 1.29.0
@@ -281,7 +281,7 @@ let policy = embroider::SessionPolicy::text_embed();</code></pre><a class="text-
     <tr><th scope="row">Knowledge graph · retrieval · MCP</th><td><a href="https://pypi.org/project/okfgraph/">okfgraph</a></td><td>0.21.4</td></tr>
     <tr><th scope="row">PDF / Office conversion</th><td><a href="https://pypi.org/project/bobine/">bobine</a></td><td>0.13.0</td></tr>
     <tr><th scope="row">Embeddings + rerank + decisions + speech · runtime policy</th><td><a href="https://pypi.org/project/embroider/">embroider</a></td><td>0.17.2</td></tr>
-    <tr><th scope="row">Inference runtime (CPU or GPU)</th><td>onnxruntime</td><td>1.32.0</td></tr>
+    <tr><th scope="row">Inference runtime (CPU or GPU)</th><td>onnxruntime</td><td>1.31.1</td></tr>
   </tbody></table></div>
   <aside class="note"><h3>Open code. Separately licensed weights.</h3><p>embroider's source code is dual-licensed under MIT or Apache-2.0. EmbeddingGemma 2 weights and the rerank/decide task models are Apache-2.0; Jina embedding and vision weights are CC BY-NC 4.0 (non-commercial, including the FP16 mirror and vision export); and Supertonic 3 speech weights are OpenRAIL-M. Check the <a href="https://github.com/opticsWolf/embroider/blob/main/docs/compat.md">licence table</a> before commercial use or redistribution.</p></aside>
 </section>
