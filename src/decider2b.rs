@@ -712,7 +712,7 @@ impl Decider2B {
                 spec.kind.as_str()
             ));
         }
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = precision.resolve(used_cuda);
         if precision != Precision::Fp32 && precision != Precision::Q8 {
             eprintln!(
@@ -849,7 +849,7 @@ impl Decider2B {
         // Own session build (not the shared `build_session`): this graph
         // declares (input_ids, slot_pos) with no attention mask, and
         // runs the parallel executor (see the module docs).
-        let (provider_names, used_cuda) = resolve_provider_names(device);
+        let (provider_names, used_cuda) = resolve_provider_names(device)?;
         let mut builder = oe(ort::session::Session::builder())?;
         builder = SessionPolicy::decider2b().apply(builder)?;
         builder = apply_providers_with_arena(builder, &provider_names, cpu_arena);

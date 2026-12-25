@@ -236,7 +236,7 @@ impl Supertonic {
         device: DeviceReq,
         precision: Precision,
     ) -> Result<Self> {
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = precision.resolve(used_cuda);
         let precision = crate::acquire::speech_artifact_precision(model_id, precision);
         let resolved = crate::acquire::resolve_speech(model_id);
@@ -345,7 +345,7 @@ impl Supertonic {
             vector_estimator: dir.join("onnx/vector_estimator.onnx"),
             vocoder: dir.join("onnx/vocoder.onnx"),
         };
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         Self::load(
             files,
             Source::Dir(dir.to_path_buf()),
@@ -633,7 +633,7 @@ fn silence_samples(secs: f32, sample_rate: u32) -> usize {
 }
 
 fn open_session(path: &Path, device: DeviceReq, policy: &SessionPolicy) -> Result<Session> {
-    let (providers, _used_cuda) = resolve_provider_names(device);
+    let (providers, _used_cuda) = resolve_provider_names(device)?;
     let mut builder = oe(Session::builder())?;
     builder = policy.apply(builder)?;
     // CPU arena stays on: synth is hundreds of small runs over the same

@@ -793,7 +793,7 @@ impl LayaDecider {
         let ceiling = spec.max_tokens.min(LAYA_ABSOLUTE_MAX);
         let max_length = check_laya_limit_for(max_length, ceiling)?;
 
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = precision.resolve(used_cuda);
         if precision == Precision::Fp16 && !used_cuda
             && crate::acquire::task_artifact_precision(model_id, precision) == Precision::Fp16

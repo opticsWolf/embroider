@@ -115,13 +115,17 @@ listed in `runtime_info()["load_dirs"]`.
 `VIRTUAL_ENV` with a `sys.prefix` fallback (unset = installs unknown, the
 probe fields still report); duplicate spellings of one venv (`Lib/` vs
 `lib/`) list once. Report keys are stable (`ort_dylib`,
-`ort_dylib_exists`, `sibling_provider_dlls`, `cuda_usable`,
+`ort_dylib_exists`, `ort_problem`, `sibling_provider_dlls`, `cuda_usable`,
 `ort_installs`, `cuda_runtime_dlls`, `load_dirs`, `virtual_env`).
 
 **Pitfall: stale `onnxruntime.dll` on Windows.** Windows boxes can carry
 a stale `C:\Windows\System32\onnxruntime.dll` (v1.17.1 in the wild). With
-`ORT_DYLIB_PATH` unset, `ort` may load it and die with `BadVersion`, plus
-an abort at shutdown from ort's exit handler. Point `ORT_DYLIB_PATH` at
+`ORT_DYLIB_PATH` unset and no pip install, it is the one that is found.
+Every open checks the library in `probe::load_runtime` before `ort` sees
+it (a failed load leaves `ort` in a broken state) and refuses it with an
+error naming the file, its version and the oldest that
+works; `runtime_info()["ort_problem"]` holds the same text.
+Point `ORT_DYLIB_PATH` at
 a modern build — e.g. the venv's `onnxruntime/capi/onnxruntime.dll`.
 Same pitfall bobine documents in its `docs/benchmarks.md`.
 

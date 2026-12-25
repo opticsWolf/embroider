@@ -306,7 +306,7 @@ fn build_vision_session(
     device: DeviceReq,
     gpu_mem_limit: Option<u64>,
 ) -> Result<(RwLock<Session>, bool)> {
-    let (provider_names, used_cuda) = resolve_provider_names(device);
+    let (provider_names, used_cuda) = resolve_provider_names(device)?;
     let mut builder = oe(ort::session::Session::builder())?;
     builder = SessionPolicy::ort_defaults().apply(builder)?;
     if used_cuda {
@@ -380,7 +380,7 @@ impl JinaV5Vision {
         // Resolve the device BEFORE acquisition (same discipline as the
         // text path): precision follows the landed device, and explicit
         // fp16-on-CPU fails here — before any download.
-        let (_, used_cuda) = resolve_provider_names(device);
+        let (_, used_cuda) = resolve_provider_names(device)?;
         let precision = resolve_vision_precision(precision, used_cuda)?;
         let artifact = artifact_for(model_id, precision);
         let precision = crate::acquire::model_artifact_precision(model_id, precision);

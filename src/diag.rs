@@ -562,8 +562,10 @@ fn site_packages_dirs_for(venv: Option<std::path::PathBuf>) -> Vec<std::path::Pa
 /// JSON-serializable data: the loaded dylib (`ORT_DYLIB_PATH`), its
 /// sibling provider DLLs, every `onnxruntime*` dist in the active venv
 /// (CPU and GPU builds side by side), the CUDA/cuDNN runtime DLLs the
-/// `nvidia*` dists ship, and the CUDA-usability probe. Pure directory
-/// scans plus the existing probe — no sessions are built.
+/// `nvidia*` dists ship, and the CUDA-usability probe. `ort_problem` says
+/// why no session can open (no library, or one that is too old), `null`
+/// when the library is fine. Directory scans, loading the library and the
+/// existing probe — no sessions are built.
 pub fn runtime_report() -> serde_json::Value {
     runtime_report_for(None)
 }
@@ -661,6 +663,7 @@ pub fn runtime_report_for(venv: Option<&str>) -> serde_json::Value {
     serde_json::json!({
         "ort_dylib": dylib,
         "ort_dylib_exists": dylib_exists,
+        "ort_problem": crate::probe::load_runtime().err().map(|e| e.to_string()),
         "sibling_provider_dlls": siblings,
         "cuda_usable": cuda_available(),
         "ort_installs": ort_installs,
@@ -701,6 +704,7 @@ mod tests {
         for key in [
             "ort_dylib",
             "ort_dylib_exists",
+            "ort_problem",
             "sibling_provider_dlls",
             "cuda_usable",
             "ort_installs",

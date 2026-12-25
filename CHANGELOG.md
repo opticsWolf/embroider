@@ -3,6 +3,28 @@
 All notable changes to `embroider` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Fixed
+
+- **An ONNX Runtime that is too old or missing is now a clear error, not a
+  panic.** Every open checks the library first, before any download, and
+  returns an error that names the file, its version, the oldest version
+  that works (1.27) and what to do. Before, the CUDA probe hid the panic
+  and the open failed with "`OrtGetApiBase` must be present in ONNX Runtime
+  dylib": after a failed load, `ort` 2.0.0-rc.13 goes on to use a handle it
+  never wrote. The library is now checked before `ort` sees it. The usual
+  cause is Windows' own `System32\onnxruntime.dll`
+  (1.17.1), found when nothing else is. Which library is chosen has not
+  changed: `ORT_DYLIB_PATH`, then the pip install, then the system's.
+- A failed load is no longer remembered: `configure_runtime` can point the
+  same process at a working library afterwards.
+
+### Added
+
+- `runtime_info()` / `runtime_report()` have `ort_problem`: that same
+  message, or `null` when the library can be used.
+
 ## [0.17.1] — 2026-12-19
 
 ### Fixed

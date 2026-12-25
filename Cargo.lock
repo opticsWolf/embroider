@@ -670,6 +670,7 @@ dependencies = [
  "hf-hub",
  "hound",
  "image",
+ "libloading",
  "ndarray",
  "ort",
  "pyo3",
