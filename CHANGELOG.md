@@ -3,7 +3,7 @@
 All notable changes to `embroider` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.17.2] — 2026-12-25
 
 ### Fixed
 

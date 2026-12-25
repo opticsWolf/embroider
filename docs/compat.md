@@ -28,6 +28,11 @@ model and task registry without ONNX Runtime), which okfgraph 0.17's
 and their `space` strings are untouched, so every pin above accepts 0.17.x
 without a re-index.
 
+0.17.1 drops tokenizers' `esaxx_fast` default (no C++ archive, fixing the
+Windows MSVC `LNK2038` CRT mismatch); 0.17.2 turns a missing or too-old
+ONNX Runtime (< 1.27) into a clear error instead of a panic and adds
+`ort_problem` to the runtime report. Neither changes vectors or models.
+
 bobine 0.8.1 is the first release whose `[cpu]` / `[gpu]` extras pin ORT
 1.31.1; older bobine extras pin 1.29.0 and can't share an environment
 with okfgraph 0.12+.

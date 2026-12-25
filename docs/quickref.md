@@ -451,10 +451,15 @@ with existence check), sibling provider DLLs, every `onnxruntime*` install in
 the venv (CPU and GPU side by side), the CUDA/cuDNN DLLs the `nvidia*` dists
 ship, and the usability probe. `configure_runtime(dylib_path=None,
 dll_dirs=None)` is the write half — `dylib_path` is effective only before the
-first `open()` in the process (ort pins the first library it initializes, and
-even the probe counts as a first touch), `dll_dirs` prepend to `PATH`
+first successful `open()` in the process (ort pins the first library it
+initializes, and even the probe counts as a first touch; since 0.17.2 a failed
+load is not remembered, so a corrected path works in the same process),
+`dll_dirs` prepend to `PATH`
 immediately (this is what makes `cudnn64_9.dll` resolve for cuDNN-backed ops
-like GLiClass's `ReduceMax`). Keys are stable (`ort_dylib`,
+like GLiClass's `ReduceMax`). Since 0.17.2 every open checks the library
+first: missing or older than 1.27 fails before any download with a message
+naming the file, its version and the minimum, and `ort_problem` carries that
+same text. Keys are stable (`ort_dylib`,
 `ort_dylib_exists`, `ort_problem`, `sibling_provider_dlls`, `cuda_usable`, `ort_installs`,
 `cuda_runtime_dlls`, `load_dirs`, `virtual_env`).
 
@@ -690,7 +695,8 @@ Rust vs numpy/transformers across dims × tasks × texts at ≤ 1e-5.
   Level3 both shift bits.
 - `truncate_dim`: Matryoshka ladder only (nano tops at 768).
 - Encode fails fast: no fallback, no silent space fork.
-- Stale `C:\Windows\System32\onnxruntime.dll` (1.17.x in the wild) kills
-  the load — point `ORT_DYLIB_PATH` at the venv build.
+- Stale `C:\Windows\System32\onnxruntime.dll` (1.17.x in the wild) used to
+  kill the load; since 0.17.2 it is refused with a clear error naming the
+  file and version — point `ORT_DYLIB_PATH` at the venv build.
 - GIL is released during encode; batch encoding stays sequential
   (padded batches waste attention compute on variable-length docs).

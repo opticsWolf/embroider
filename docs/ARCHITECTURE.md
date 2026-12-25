@@ -9,7 +9,7 @@ the design decisions and measurements behind it.
 | Module | Role |
 |---|---|
 | `providers` | provider-name matrix (`cuda`/`rocm`/`directml`/`openvino`/`coreml` + implicit `cpu`) + clone-and-fallback application (`apply_providers` = arena on; `apply_providers_with_arena` carries the flag) |
-| `probe` | corrected CUDA availability check (`OnceLock`-cached) |
+| `probe` | library check and load (`load_runtime`: `OrtGetApiBase` version ≥ 1.27 before `ort` sees it, since 0.17.2) + corrected CUDA availability check (`OnceLock`-cached) |
 | `policy` | `DeviceReq` (`auto`/`cpu`/`cuda`) + `Precision` (`auto`/`fp32`/`fp16`/`int8`/`q8`) + explicit `SessionPolicy` (`text_embed()`, `rerank_pair()`, `decide_pair()`, `laya()`, `decider2b()`, `tts()`, `ort_defaults()`) |
 | `acquire` | validated `owner/name` parsing, HF client, tokenizer-only fetch, FP16-mirror selection for the default id, offline cache inspection (`cache_info`, generic `cache_info_files`), embedding registry (`ModelSpec`) + task registry (`TaskSpec`: rerank/decide) + speech registry (`SpeechSpec`, `ArtifactSet`), registration overlay |
 | `error` | anyhow-based error plumbing (`ort` errors stringified at boundaries) |
@@ -124,8 +124,9 @@ a stale `C:\Windows\System32\onnxruntime.dll` (v1.17.1 in the wild). With
 Every open checks the library in `probe::load_runtime` before `ort` sees
 it (a failed load leaves `ort` in a broken state) and refuses it with an
 error naming the file, its version and the oldest that
-works; `runtime_info()["ort_problem"]` holds the same text.
-Point `ORT_DYLIB_PATH` at
+works; `runtime_info()["ort_problem"]` holds the same text, and a failed
+check is not remembered, so `configure_runtime` can correct the path in
+the same process. Point `ORT_DYLIB_PATH` at
 a modern build — e.g. the venv's `onnxruntime/capi/onnxruntime.dll`.
 Same pitfall bobine documents in its `docs/benchmarks.md`.
 

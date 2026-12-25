@@ -97,6 +97,13 @@ exactly one runtime as above. `import embroider` finds the pip-installed
 runtime itself (`embroider.locate_runtime()`, without importing
 `onnxruntime`); `ORT_DYLIB_PATH` overrides discovery.
 
+Since 0.17.2 a missing or too-old ONNX Runtime (older than 1.27) is
+refused before any download with an error naming the file, its version
+and the minimum — no more `OrtGetApiBase` failure from a stale
+`System32\onnxruntime.dll`. `runtime_info()["ort_problem"]` holds the
+same text, and `configure_runtime(dylib_path=...)` can point the process
+at a working library after a failed check.
+
 The wheel now ships speech: the `extension-module` feature enables `tts`, so
 `embroider.open("tts", ...)` works from the same install. The dependency tree
 grows by `regex`, `unicode-normalization`, `rand` and `rand_distr`; the 398 MB
